@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, descr
   acceptance TEXT NOT NULL, paths TEXT NOT NULL, acceptance_tests INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, note TEXT,
   needs_you TEXT, risk_approved INTEGER NOT NULL DEFAULT 0, triage INTEGER NOT NULL DEFAULT 0,
-  pid INTEGER, protected_files TEXT, reason TEXT, updated_at TEXT NOT NULL);
+  pid INTEGER, protected_files TEXT, reason TEXT, key TEXT, doc TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS task_requirements(task_id TEXT, requirement_id TEXT, PRIMARY KEY(task_id, requirement_id));
 CREATE TABLE IF NOT EXISTS task_deps(task_id TEXT, depends_on TEXT, PRIMARY KEY(task_id, depends_on));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, task_id TEXT, at TEXT NOT NULL,

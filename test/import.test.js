@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { status } from '../src/tasks.js';
-import { DOC, R, T, count, ggwp, git, importFile, ready } from './helpers.js';
+import { DOC, R, T, count, ggwp, git, importFile, ready, tmpProject, writeDoc } from './helpers.js';
 
 const rows = (db, sql) => db.prepare(sql).all().map((r) => ({ ...r }));
 const setStatus = (db, id, value) => db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run(value, id);
@@ -92,6 +92,7 @@ test('a requirement id cannot move to another doc', () => {
   const { dir, db } = ready();
   const plan = { requirements: [R('R-01')], tasks: [T('a', ['R-01'])] };
   assert.equal(importFile(dir, plan).code, 0);
+  writeDoc(dir, 'docs/ggwp/other.md');
   assert.equal(ggwp(dir, 'doc', 'approve', 'docs/ggwp/other.md').code, 0);
   const r = importFile(dir, { doc: 'docs/ggwp/other.md', ...plan });
   assert.equal(r.code, 1);
@@ -187,4 +188,78 @@ test('wrong arguments are a usage error', () => {
     assert.match(r.stderr, /usage: ggwp/);
   }
   assert.equal(count(db, 'tasks'), 0);
+});
+
+test('re-importing a doc does not duplicate tasks', () => {
+  const { dir, db } = ready();
+  const plan = { requirements: [R('R-01')], tasks: [T('a', ['R-01']), T('b', ['R-01'], ['a'])] };
+  assert.equal(importFile(dir, plan).code, 0);
+  const again = importFile(dir, { doc: `./${DOC}`, ...plan });
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(again.stdout.trim(), '');
+  assert.equal(count(db, 'tasks'), 2);
+
+  // only the new task is added; its dependency on an existing key resolves to that task
+  const more = importFile(dir, { ...plan, tasks: [...plan.tasks, T('c', ['R-01'], ['b'])] });
+  assert.equal(more.stdout, 'T-03\n', more.stderr);
+  assert.deepEqual(rows(db, "SELECT depends_on FROM task_deps WHERE task_id = 'T-03'"), [{ depends_on: 'T-02' }]);
+  assert.deepEqual(rows(db, "SELECT key, doc FROM tasks WHERE id = 'T-03'"), [{ key: 'c', doc: DOC }]);
+});
+test('a skipped task does not count as covering a requirement', () => {
+  const { dir, db } = ready();
+  const plan = { requirements: [R('R-01')], tasks: [T('a', ['R-01'])] };
+  assert.equal(importFile(dir, plan).code, 0);
+  const added = importFile(dir, { requirements: [R('R-01'), R('R-02')], tasks: [T('a', ['R-01', 'R-02'])] });
+  assert.match(added.stderr, /R-02 has no task/);
+  setStatus(db, 'T-01', 'dropped');
+  assert.match(importFile(dir, plan).stderr, /R-01 has no task/);
+});
+test('import rejects a dependency on a dropped task', () => {
+  const { dir, db } = ready();
+  assert.equal(importFile(dir, { requirements: [R('R-01')], tasks: [T('a', ['R-01'])] }).code, 0);
+  setStatus(db, 'T-01', 'dropped');
+  for (const dep of ['a', 'T-01']) {
+    const r = importFile(dir, { requirements: [R('R-01')], tasks: [T('b', ['R-01'], [dep])] });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /depends on dropped task "T-01"/);
+  }
+  assert.equal(count(db, 'tasks'), 1);
+});
+test('a waived requirement needs no task on re-import', () => {
+  const { dir } = ready();
+  assert.equal(importFile(dir, { requirements: [R('R-01')], tasks: [T('a', ['R-01'])] }).code, 0);
+  assert.equal(ggwp(dir, 'decide', 'T-01', 'drop', '--reason', 'x').code, 0);
+  assert.equal(ggwp(dir, 'waive', 'R-01', '--reason', 'x').code, 0);
+  const r = importFile(dir, { requirements: [R('R-01')], tasks: [] });
+  assert.equal(r.code, 0, r.stderr);
+});
+test('a changed requirement does not overwrite an existing needs_you', () => {
+  const { dir, db } = ready();
+  const tasks = [T('a', ['R-01'])];
+  assert.equal(importFile(dir, { requirements: [R('R-01')], tasks }).code, 0);
+  db.exec("UPDATE tasks SET needs_you = 'risk approval'");
+  assert.equal(importFile(dir, { requirements: [{ id: 'R-01', title: 'Changed' }], tasks }).code, 0);
+  assert.equal(db.prepare('SELECT needs_you FROM tasks').get().needs_you, 'risk approval');
+});
+test('doc approve normalizes the path and requires the file', () => {
+  const { dir, db } = ready();
+  for (const path of [`./${DOC}`, join(dir, DOC)]) assert.equal(ggwp(dir, 'doc', 'approve', path).code, 0);
+  assert.deepEqual(rows(db, 'SELECT path FROM docs'), [{ path: DOC }]);
+  for (const path of ['docs/ggwp/missing.md', 'docs/ggwp']) {
+    const r = ggwp(dir, 'doc', 'approve', path);
+    assert.equal(r.code, 1, path);
+    assert.match(r.stderr, /does not exist/);
+  }
+  assert.equal(count(db, 'docs'), 1);
+});
+test('commands other than init and config check refuse an uninitialised directory', () => {
+  const dir = tmpProject();
+  for (const args of [['status'], ['import', 'x.json'], ['doc', 'approve', '.ggwp/agents.json'],
+    ['fix', '--title', 'x', '--description', 'x', '--acceptance', 'x'],
+    ['decide', 'T-01', 'keep'], ['waive', 'R-01', '--reason', 'x']]) {
+    const r = ggwp(dir, ...args);
+    assert.equal(r.code, 1, args.join(' '));
+    assert.match(r.stderr, /run "ggwp init" first/);
+  }
+  assert.equal(git(dir, 'status', '--porcelain', '-uall'), '');
 });

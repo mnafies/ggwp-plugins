@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { TransitionError, block, fail, move, promote, requeue, status } from '../src/tasks.js';
+import { R, T, ggwp, importFile, ready, toInProgress } from './helpers.js';
+
+/** Project with T-01, T-02, ... imported under R-01. */
+function setup(tasks = [T('a', ['R-01'])], requirements = [R('R-01')]) {
+  const project = ready();
+  const r = importFile(project.dir, { requirements, tasks });
+  assert.equal(r.code, 0, r.stderr);
+  return project;
+}
+const task = (db, id = 'T-01') => ({ ...db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) });
+const events = (db, id = 'T-01') => db.prepare('SELECT kind, detail, log_path FROM events WHERE task_id = ? ORDER BY id')
+  .all(id).map((e) => ({ ...e }));
+const ok = (dir, ...args) => {
+  const r = ggwp(dir, ...args);
+  assert.equal(r.code, 0, r.stderr);
+};
+
+test('illegal move is refused', () => {
+  const { db } = setup();
+  assert.throws(() => move(db, 'T-01', 'done'), TransitionError);
+  assert.throws(() => move(db, 'T-01', 'nonsense'), TransitionError);
+  assert.equal(task(db).status, 'backlog');
+  assert.deepEqual(events(db), []);
+  assert.throws(() => move(db, 'T-99', 'todo'), /no task "T-99"/);
+});
+
+test('legal moves follow the pipeline and record events', () => {
+  const { db } = setup();
+  for (const to of ['todo', 'in_progress', 'testing', 'in_progress', 'testing', 'review', 'in_progress',
+    'testing', 'review', 'todo', 'in_progress', 'testing', 'review']) move(db, 'T-01', to);
+  move(db, 'T-01', 'done', { detail: 'merged', logPath: 'logs/x.log' });
+  assert.equal(events(db).length, 14);
+  assert.deepEqual(events(db).at(-1), { kind: 'done', detail: 'merged', log_path: 'logs/x.log' });
+  for (const to of ['todo', 'blocked', 'dropped']) assert.throws(() => move(db, 'T-01', to), TransitionError);
+});
+
+test('dropped is terminal', () => {
+  const { db } = setup();
+  move(db, 'T-01', 'dropped');
+  for (const to of ['todo', 'blocked', 'dropped']) assert.throws(() => move(db, 'T-01', to), TransitionError);
+});
+
+test('third failure blocks the task', () => {
+  const { db } = setup();
+  toInProgress(db, 'T-01');
+  assert.equal(fail(db, 'T-01', 'tests'), 'in_progress');
+  move(db, 'T-01', 'testing');
+  assert.equal(fail(db, 'T-01', 'tests'), 'in_progress');
+  assert.equal(fail(db, 'T-01', 'lint', 'logs/3.log'), 'blocked');
+  assert.equal(task(db).status, 'blocked');
+  assert.equal(task(db).attempts, 3);
+  assert.equal(task(db).reason, 'lint');
+  assert.deepEqual(events(db).at(-1), { kind: 'blocked', detail: 'lint', log_path: 'logs/3.log' });
+  assert.throws(() => fail(db, 'T-01', 'tests'), TransitionError);
+});
+
+test('retry limit is a parameter, and a task not being worked on cannot fail', () => {
+  const { db } = setup();
+  assert.throws(() => fail(db, 'T-01', 'tests'), TransitionError);
+  assert.equal(task(db).attempts, 0);
+  toInProgress(db, 'T-01');
+  assert.equal(fail(db, 'T-01', 'tests', undefined, 1), 'blocked');
+});
+
+test('requeue returns to in_progress without an attempt; block stores the reason', () => {
+  const { db } = setup();
+  toInProgress(db, 'T-01');
+  move(db, 'T-01', 'testing');
+  move(db, 'T-01', 'review');
+  requeue(db, 'T-01', 'merge conflict');
+  assert.deepEqual([task(db).status, task(db).attempts, task(db).note], ['in_progress', 0, 'merge conflict']);
+  block(db, 'T-01', 'needs help');
+  assert.deepEqual([task(db).status, task(db).reason], ['blocked', 'needs help']);
+  assert.throws(() => requeue(db, 'T-01', 'x'), TransitionError);
+});
+
+test('promote moves only tasks whose dependencies are done', () => {
+  const { db } = setup([T('a', ['R-01']), T('b', ['R-01'], ['a'])]);
+  assert.deepEqual(promote(db), ['T-01']);
+  assert.equal(task(db, 'T-02').status, 'backlog');
+  for (const to of ['in_progress', 'testing', 'review', 'done']) move(db, 'T-01', to);
+  assert.deepEqual(promote(db), ['T-02']);
+  assert.deepEqual(events(db, 'T-02').map((e) => e.kind), ['todo']);
+});
+
+test('worker cannot run owner actions', () => {
+  const { dir, db } = setup();
+  for (const args of [['decide', 'T-01', 'drop', '--reason', 'x'], ['decide', 'T-01', 'approve-risk'],
+    ['decide', 'T-01', 'redirect', '--note', 'x'], ['decide', 'T-01', 'keep'], ['decide', 'R-01', 'keep'],
+    ['waive', 'R-01', '--reason', 'x'], ['doc', 'approve', 'd.md']]) {
+    assert.equal(ggwp(dir, ...args, { env: { GGWP_WORKER: '1' } }).code, 3, args.join(' '));
+  }
+  assert.equal(task(db).status, 'backlog');
+  assert.equal(task(db).risk_approved, 0);
+});
+
+test('drop requires a reason', () => {
+  const { dir, db } = setup();
+  assert.equal(ggwp(dir, 'decide', 'T-01', 'drop').code, 2);
+  assert.equal(ggwp(dir, 'decide', 'T-01', 'drop', '--reason', ' ').code, 2);
+  assert.equal(ggwp(dir, 'decide', 'T-01', 'redirect').code, 2);
+  assert.equal(ggwp(dir, 'waive', 'R-01').code, 2);
+  assert.equal(task(db).status, 'backlog');
+});
+
+test('drop stores the reason and clears what was waiting', () => {
+  const { dir, db } = setup();
+  db.exec("UPDATE tasks SET needs_you = 'triage', triage = 1");
+  ok(dir, 'decide', 'T-01', 'drop', '--reason', 'not needed');
+  const t = task(db);
+  assert.deepEqual([t.status, t.reason, t.needs_you, t.triage], ['dropped', 'not needed', null, 0]);
+  assert.deepEqual(status(db).needs_you, []);
+});
+
+test('redirect sends a blocked task back to todo with a note', () => {
+  const { dir, db } = setup();
+  assert.equal(ggwp(dir, 'decide', 'T-01', 'redirect', '--note', 'x').code, 1);
+  toInProgress(db, 'T-01');
+  assert.equal(ggwp(dir, 'decide', 'T-01', 'redirect', '--note', 'x').code, 1);
+  fail(db, 'T-01', 'tests', undefined, 1);
+  ok(dir, 'decide', 'T-01', 'redirect', '--note', 'try the other API');
+  const t = task(db);
+  assert.deepEqual([t.status, t.attempts, t.note, t.reason], ['todo', 0, 'try the other API', null]);
+});
+
+test('approve-risk records approval and leaves the task waiting for the scheduler', () => {
+  const { dir, db } = setup();
+  db.exec("UPDATE tasks SET status = 'review', needs_you = 'risk approval'");
+  ok(dir, 'decide', 'T-01', 'approve-risk');
+  assert.deepEqual([task(db).risk_approved, task(db).needs_you], [1, 'risk approval']);
+  assert.equal(events(db).at(-1).kind, 'approve-risk');
+});
+
+test('keep clears needs_you and triage', () => {
+  const { dir, db } = setup();
+  db.exec("UPDATE tasks SET needs_you = 'triage', triage = 1");
+  ok(dir, 'decide', 'T-01', 'keep');
+  assert.deepEqual([task(db).needs_you, task(db).triage, task(db).status], [null, 0, 'backlog']);
+});
+
+test('a changed requirement is not proven until the owner keeps it', () => {
+  const { dir, db } = setup();
+  for (const to of ['todo', 'in_progress', 'testing', 'review', 'done']) move(db, 'T-01', to);
+  assert.equal(status(db).complete, true);
+  assert.equal(importFile(dir, { requirements: [{ id: 'R-01', title: 'Changed' }], tasks: [] }).code, 0);
+  let s = status(db);
+  assert.deepEqual([s.coverage.proven, s.complete], [0, false]);
+  assert.deepEqual(s.needs_you, [{ id: 'R-01', reason: 'requirement changed' }]);
+  ok(dir, 'decide', 'R-01', 'keep');
+  s = status(db);
+  assert.deepEqual([s.coverage.proven, s.complete, s.needs_you], [1, true, []]);
+});
+
+test('waive proves a requirement, including a changed one', () => {
+  const { dir, db } = setup();
+  db.exec('UPDATE requirements SET stale = 1');
+  ok(dir, 'waive', 'R-01', '--reason', 'later');
+  const s = status(db);
+  assert.deepEqual([s.coverage.proven, s.complete, s.needs_you], [1, true, []]);
+  assert.equal(db.prepare('SELECT waived_reason FROM requirements').get().waived_reason, 'later');
+});
+
+test('unknown ids exit 1', () => {
+  const { dir } = setup();
+  for (const args of [['decide', 'T-99', 'keep'], ['decide', 'R-99', 'keep'], ['decide', 'T-99', 'approve-risk'],
+    ['decide', 'R-01', 'drop', '--reason', 'x'], ['waive', 'R-99', '--reason', 'x']]) {
+    const r = ggwp(dir, ...args);
+    assert.equal(r.code, 1, args.join(' '));
+    assert.match(r.stderr, /[TR]-\d\d/);
+  }
+});
+
+test('dependent of a dropped task surfaces in needs_you', () => {
+  const { dir, db } = setup([T('a', ['R-01']), T('b', ['R-01'], ['a']), T('c', ['R-01'], ['a'])]);
+  db.exec("UPDATE tasks SET needs_you = 'requirement changed' WHERE id = 'T-03'");
+  ok(dir, 'decide', 'T-01', 'drop', '--reason', 'x');
+  assert.deepEqual(promote(db), []);
+  assert.equal(task(db, 'T-02').status, 'backlog');
+  assert.deepEqual(status(db).needs_you,
+    [{ id: 'T-02', reason: 'dependency dropped' }, { id: 'T-03', reason: 'requirement changed' }]);
+});
+
+test('all tasks dropped leaves the requirement uncovered', () => {
+  const { dir, db } = setup();
+  ok(dir, 'decide', 'T-01', 'drop', '--reason', 'x');
+  const s = status(db);
+  assert.deepEqual(s.coverage, { total: 1, with_task: 0, proven: 0 });
+  assert.equal(s.complete, false);
+});
+
+test('a project without requirements is not complete', () => {
+  assert.equal(status(ready().db).complete, false);
+});
+
+test('no cli path reaches done', () => {
+  const { dir, db } = setup();
+  db.exec("UPDATE tasks SET status = 'review'");
+  assert.equal(ggwp(dir, 'decide', 'T-01', 'done').code, 2);
+  assert.equal(ggwp(dir, 'decide', 'T-01', 'toString').code, 2);
+  assert.equal(ggwp(dir, 'move', 'T-01', 'done').code, 2);
+  assert.equal(task(db).status, 'review');
+});

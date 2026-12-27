@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/db.js';
+import { move } from '../src/tasks.js';
 
 const BIN = fileURLToPath(new URL('../bin/ggwp', import.meta.url));
 const TEST_COMMANDS = { pass: 'true', fail: 'false', none: '' };
@@ -69,12 +70,18 @@ function must(r) {
   if (r.code !== 0) throw new Error(`ggwp exited ${r.code}: ${r.stderr}`);
 }
 
+export function writeDoc(dir, path) {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), '# plan\n');
+}
+
 /** Initialised project with an approved doc and a clean checkout. */
 export function ready() {
   const dir = tmpProject();
   must(ggwp(dir, 'init'));
+  writeDoc(dir, DOC);
   must(ggwp(dir, 'doc', 'approve', DOC));
-  git(dir, 'add', '.ggwp');
+  git(dir, 'add', '.ggwp', DOC);
   git(dir, 'commit', '-q', '-m', 'ggwp init');
   return { dir, db: openDb(dir), doc: DOC };
 }
@@ -92,5 +99,10 @@ export const T = (key, requirements, depends_on = []) => ({
   key, title: `Task ${key}`, description: `Do ${key}`, acceptance: `${key} works`,
   requirements, depends_on, paths: [`src/${key}/**`], acceptance_tests: false,
 });
+
+export function toInProgress(db, id) {
+  move(db, id, 'todo');
+  move(db, id, 'in_progress');
+}
 
 export const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;

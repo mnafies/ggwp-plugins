@@ -3,7 +3,9 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ConfigError, loadAgents, loadProject } from './config.js';
 import { openDb } from './db.js';
-import { TaskError, addFix, approveDoc, importPlan, status } from './tasks.js';
+import {
+  TaskError, addFix, approveDoc, approveRisk, drop, importPlan, keep, redirect, status, waive,
+} from './tasks.js';
 
 class UsageError extends Error {}
 
@@ -35,12 +37,27 @@ function summary({ columns, coverage, needs_you, complete }) {
 
 const text = { type: 'string' };
 
-// args: number of positionals; owner: refused when called from a worker.
+const decisions = {
+  redirect: { option: 'note', act: redirect },
+  drop: { option: 'reason', act: drop },
+  'approve-risk': { act: approveRisk },
+  keep: { act: keep },
+};
+
+function required(name, values, option) {
+  if (!values[option]?.trim()) throw new UsageError(`${name} needs --${option}`);
+  return values[option];
+}
+
+// args: number of positionals; owner: refused when called from a worker;
+// creates: may run where there is no project yet.
 const commands = {
   init: {
+    creates: true,
     run: (dir) => withDb(dir, () => {}),
   },
   'config check': {
+    creates: true,
     run(dir) {
       loadAgents(dir);
       // project.json is written by initiate, which runs after setup's check.
@@ -50,13 +67,13 @@ const commands = {
   'doc approve': {
     args: 1,
     owner: true,
-    run: (dir, [path]) => withDb(dir, (db) => approveDoc(db, path)),
+    run: (dir, [path]) => withDb(dir, (db) => approveDoc(db, path, dir)),
   },
   import: {
     args: 1,
     run(dir, [file]) {
       const plan = readPlan(resolve(dir, file));
-      withDb(dir, (db) => console.log(importPlan(db, plan).tasks.join('\n')));
+      withDb(dir, (db) => console.log(importPlan(db, plan, dir).tasks.join('\n')));
     },
   },
   fix: {
@@ -67,6 +84,28 @@ const commands = {
       }
       const list = paths?.split(',').map((p) => p.trim()).filter(Boolean);
       withDb(dir, (db) => console.log(addFix(db, { title, description, acceptance, paths: list })));
+    },
+  },
+  decide: {
+    args: 2,
+    owner: true,
+    options: { note: text, reason: text },
+    run(dir, [id, action], values) {
+      if (!Object.hasOwn(decisions, action)) {
+        throw new UsageError(`decide: action must be one of ${Object.keys(decisions).join(', ')}`);
+      }
+      const { option, act } = decisions[action];
+      const value = option && required(`decide ${action}`, values, option);
+      withDb(dir, (db) => act(db, id, value));
+    },
+  },
+  waive: {
+    args: 1,
+    owner: true,
+    options: { reason: text },
+    run(dir, [id], values) {
+      const reason = required('waive', values, 'reason');
+      withDb(dir, (db) => waive(db, id, reason));
     },
   },
   status: {
@@ -81,7 +120,7 @@ const commands = {
 function main(argv) {
   const name = [argv.slice(0, 2).join(' '), argv[0]].find((key) => Object.hasOwn(commands, key));
   if (name === undefined) throw new UsageError();
-  const { args = 0, options = {}, owner, run } = commands[name];
+  const { args = 0, options = {}, owner, creates, run } = commands[name];
 
   let parsed;
   try {
@@ -95,6 +134,10 @@ function main(argv) {
     console.error(`${name}: only the owner can do this, not a worker`);
     process.exitCode = 3;
     return;
+  }
+  // Opening the database would create it: a wrong directory must not become a project.
+  if (!creates && !existsSync(join(process.cwd(), '.ggwp/state.db'))) {
+    throw new TaskError('no ggwp project here: run "ggwp init" first');
   }
   run(process.cwd(), parsed.positionals, parsed.values);
 }
