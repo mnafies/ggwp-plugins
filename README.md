@@ -54,13 +54,25 @@ Design docs are committed under `docs/ggwp/`.
 
 ## Safety rules
 
-- ggwp never pushes, and workers are denied `git push`.
+- ggwp itself never pushes. Workers are told not to, and a direct `git push` tool call is denied; see the residual risks below.
 - A change reaches your base branch by fast-forward only, and only when your checkout is clean and on that branch. Otherwise the merge is deferred, not failed.
 - The merged commit is the one whose checks passed.
 - Workers run without your personal Claude settings, plugins, hooks or MCP servers. The project's own `.claude` settings still apply.
 - The reviewer is read-only: it has no edit tools and no shell.
-- Workers are refused every `ggwp` command except `ggwp check`. Approvals, drops and waivers come from your session.
-- Changes to `risk_paths` wait for your approval.
+- Inside a worker, and in the check commands, `ggwp` refuses everything except `ggwp check`. Approvals, drops and waivers are meant to come from your session. This is a guard against mistakes, not a security boundary: it is an environment variable.
+- Changes to `risk_paths`, to `.ggwp/` and to any `.claude/` directory wait for your approval.
+- Approving a design doc approves its exact text. An edited doc must be approved again before it can be imported.
+
+### Residual risks: workers are not sandboxed
+
+1. Code a worker writes is executed by `ggwp check` and by the gate with your full rights. Through it a push, the cluster CLI, network access and writes outside the worktree are possible. Deny rules only stop direct tool calls.
+2. `git diff --output=<path>` and `git log --output=<path>` match the allow patterns and can write files. `git commit --no-verify` skips your commit hooks.
+3. The developer's permission mode auto-approves `rm`, `mv` and `sed` inside its worktree.
+4. The project's own `.claude/settings.json` applies to workers.
+5. Workers inherit the parent environment, including any tokens in it.
+6. Deny rules are prefix patterns: another spelling of the same command can pass.
+7. Workers and the reviewer can read files outside the worktree.
+8. If the scheduler is killed with SIGKILL, its workers keep running.
 
 ## While it runs
 
@@ -72,7 +84,7 @@ A task's worktree is reset to what is committed before checks and merges, so do 
 
 - Claude is the only supported agent.
 - No push, pull request or deploy.
-- Not an OS sandbox: your check commands run with your permissions and network access.
+- Not an OS sandbox: see the residual risks above.
 - Worktrees do not isolate databases, ports or credentials.
 - Task `paths` only steer parallel scheduling; changes outside them are not rejected.
 - The review verdict is a model's judgment. The hard gates are the checks and your approval.
@@ -81,7 +93,9 @@ A task's worktree is reset to what is committed before checks and merges, so do 
 
 ## Verified surfaces
 
-Filled in after the end-to-end run.
+Verified on 2026-12-27 with Claude Code 2.1.355 on macOS: a full run from the terminal CLI with real workers (4 tasks to done, nothing pushed, no attribution); plugin validation; the board in a browser.
+
+NOT verified: the Claude desktop app's Code tab, a plugin loaded inside Orca, more than one real worker running at the same time (covered by stubbed tests only), and the interactive skills `setup`, `initiate`, `idea`, `breakdown`, `decide`, `fix` inside a live session.
 
 ## Development
 

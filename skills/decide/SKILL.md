@@ -1,5 +1,8 @@
 ---
 description: Walk the owner through blocked tasks and other items waiting on them, and record their decisions. Use when ggwp status lists something under "needs you".
+allowed-tools:
+  - Bash(ggwp status)
+  - Bash(ggwp status *)
 disable-model-invocation: true
 ---
 
@@ -18,10 +21,13 @@ The owner decides, you record. Never choose, assume or batch a decision, and nev
 | `triage` | `keep`, or `drop` |
 | `requirement changed` (task) | `keep`, or `drop` |
 | `requirement changed` (`R-id`) | `keep`, or `waive` with a reason |
+| `no open task: ...` (`R-id`) | `waive` with a reason, or a new task through `/ggwp:breakdown` |
+| `scheduler stopped: ...` | nothing to decide: run `/ggwp:run`; or `drop` |
 | `dependency dropped` | `keep` (run without that dependency), or `drop` |
 | other reason (worker or tool error) | fix the cause, then `keep`; or `drop` |
 
-   A requirement whose tasks are all dropped can also be waived, or covered by a new task.
+   For `merge deferred: fast-forward failed: <reason>`, show the owner git's reason as it is: it names what to fix in the checkout.
+   `keep` on a `triage` item runs it exactly as the worker wrote it, with no requirement and no acceptance text of its own. For anything important suggest `drop` and then `/ggwp:fix`, which gives a better task.
 5. Ask which action, and for `redirect`, `drop` and `waive` ask for the note or reason in their words. Wait for the answer. Only an explicit choice for this item counts.
 6. Run the matching command:
 

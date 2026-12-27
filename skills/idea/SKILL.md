@@ -1,5 +1,8 @@
 ---
 description: Turn an idea into an approved design doc with numbered requirements. Use when the owner wants to plan a new feature or change, or revise a design doc.
+allowed-tools:
+  - Bash(ggwp status)
+  - Bash(ggwp status *)
 disable-model-invocation: true
 ---
 
@@ -21,7 +24,7 @@ R-02: Reject a non-numeric argument with a message and exit code 2
    Each title states one checkable behavior and covers only this change, not the whole application.
 6. To revise an existing doc instead, edit that file and keep the ids. A changed title makes `/ggwp:breakdown` flag the requirement so the owner can review its open tasks.
 7. Show the owner the doc path and the requirement list, and ask: "Do you approve this design doc?" Change it and ask again until you get an explicit yes. Silence, a question or "looks fine so far" is not approval.
-8. Only after that yes, run `ggwp doc approve docs/ggwp/<file>.md`. On exit 1, check that the path exists and is spelled correctly, and that you are at the project root. Exit 3 means this session is a worker and may not approve: stop.
+8. Only after that yes, run `ggwp doc approve docs/ggwp/<file>.md`. On exit 1, check that the path exists and is spelled correctly, and that you are at the project root. The approval holds for this exact text: after any later edit, ask again and approve again. Exit 3 means this session is a worker and may not approve: stop.
 9. Commit the doc, otherwise `ggwp run` refuses to start:
 
 ```bash

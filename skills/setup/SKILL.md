@@ -1,5 +1,8 @@
 ---
 description: Set up ggwp in the current project - check tools, create .ggwp, choose models and limits. Use once per project, or again to change the settings.
+allowed-tools:
+  - Bash(ggwp init)
+  - Bash(ggwp config check)
 disable-model-invocation: true
 ---
 

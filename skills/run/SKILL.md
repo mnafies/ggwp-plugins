@@ -1,5 +1,11 @@
 ---
 description: Start the ggwp scheduler, which runs ready tasks with workers and merges those that pass. Use after /ggwp:breakdown or /ggwp:fix, or to resume after decisions.
+allowed-tools:
+  - Bash(ggwp status)
+  - Bash(ggwp status *)
+  - Bash(ggwp config check)
+  - Bash(ggwp board)
+  - Bash(ggwp board *)
 disable-model-invocation: true
 ---
 
@@ -14,8 +20,8 @@ Start the scheduler. Run from the project root.
    ggwp run
    ```
 
-5. A killed scheduler leaves its running tasks `blocked` with "agent process died" on the next run. If the queue may outlast the background timeout or this session, tell the owner to run `${CLAUDE_PLUGIN_ROOT}/bin/ggwp run` in their own terminal from the project root instead.
-6. Check its first output. Failures:
+5. The background command can be killed when the tool's timeout ends or this session closes. Then `ggwp status` lists the unfinished tasks under "needs you" as `scheduler stopped: run ggwp run`, and the board shows 0 workers running. A killed scheduler leaves its running tasks `blocked` with "agent process died" on the next run. If the queue may outlast that, tell the owner to run `${CLAUDE_PLUGIN_ROOT}/bin/ggwp run` in their own terminal from the project root instead.
+6. A successful start prints nothing; output only comes when the run ends. Follow it with `ggwp status` or `ggwp board`. If the command ends right away, it failed:
    - exit 4 "scheduler already running (pid N)": leave it alone; use `ggwp status` to follow it.
    - exit 1 "uncommitted changes" or "not on the base branch": go back to step 2.
    - exit 1 naming `.ggwp/agents.json` or `.ggwp/project.json`: fix that file, run `ggwp config check`, commit it, and start again.

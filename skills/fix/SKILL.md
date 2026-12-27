@@ -1,5 +1,8 @@
 ---
 description: Queue one small change as a single ggwp task without a design doc, then run it. Use for bug fixes and other small, clear changes.
+allowed-tools:
+  - Bash(ggwp status)
+  - Bash(ggwp status *)
 disable-model-invocation: true
 ---
 
@@ -12,7 +15,7 @@ Create one task. It still goes through the checks and the review. Do not make th
    - title: one short line.
    - description: the problem, how to reproduce it, and constraints. The worker sees only this task.
    - acceptance: observable results, including the test that proves it.
-   - paths: globs the change will touch, such as `src/cart/**`. Without paths the task runs alone.
+   - paths: globs the change will touch, such as `src/cart/**`. Give them when the change is local. Leave out `--paths` when it can touch the whole project, as the skeleton from `/ggwp:initiate` does: a task without paths runs alone.
 5. After the owner agrees, run:
 
 ```bash
