@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  checkoutState, createWorktree, fastForward, hasNewCommits, mergeBaseIn, onTaskBranch,
-  removeWorktree,
+  checkoutState, createWorktree, discardUncommitted, fastForward, hasNewCommits, mergeBaseIn,
+  onTaskBranch, removeWorktree,
 } from '../src/git.js';
 import { git, ready, tmpProject } from './helpers.js';
 
@@ -224,4 +224,34 @@ test('onTaskBranch', () => {
   assert.equal(onTaskBranch(p, 'T-01'), false);
   rmSync(dir, { recursive: true });
   assert.equal(onTaskBranch(p, 'T-01'), false);
+});
+
+test('discardUncommitted keeps commits and ignored files, and never touches the owner repository', () => {
+  const p = tmpProject();
+  commit(p, '.gitignore', 'deps\n');
+  const { dir } = createWorktree(p, 'T-01', 'master');
+  commit(dir, 'a.txt', 'committed');
+  for (const file of ['a.txt', 'stray.txt', 'deps']) writeFileSync(join(dir, file), 'x');
+  discardUncommitted(p, 'T-01');
+  assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'committed');
+  assert.deepEqual([existsSync(join(dir, 'stray.txt')), existsSync(join(dir, 'deps'))], [false, true]);
+
+  // Without .git the directory belongs to the owner's repository as far as git can tell.
+  rmSync(join(dir, '.git'));
+  writeFileSync(join(p, '.gitignore'), 'edited by the owner');
+  assert.throws(() => discardUncommitted(p, 'T-01'), /not on its task branch/);
+  assert.equal(readFileSync(join(p, '.gitignore'), 'utf8'), 'edited by the owner');
+});
+
+test('mergeBaseIn can leave a conflict in progress', () => {
+  const p = tmpProject();
+  const { dir } = createWorktree(p, 'T-01', 'master');
+  commit(dir, 'a.txt', 'worker');
+  commit(p, 'a.txt', 'owner');
+  assert.equal(mergeBaseIn(dir, 'master', { keepConflict: true }), 'conflict');
+  assert.match(readFileSync(join(dir, 'a.txt'), 'utf8'), /^<<<<<<< /);
+  discardUncommitted(p, 'T-01');
+  assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'worker');
+  assert.equal(mergeBaseIn(dir, 'master'), 'conflict');
+  assert.equal(git(dir, 'status', '--porcelain'), '');
 });

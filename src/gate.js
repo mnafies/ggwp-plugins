@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadAgents, loadProject } from './config.js';
 import { killGroup, track, untrack } from './procs.js';
@@ -39,6 +39,8 @@ export async function runChecks(projectDir, cwd, label) {
     closeSync(log);
   }
 }
+
+export const logTail = (path) => readFileSync(path, 'utf8').trimEnd().split('\n').slice(-40).join('\n');
 
 /** Resolves to {} on exit 0, else {reason} plus a kind for anything but a plain failure. */
 function runCommand(command, cwd, log, timeout) {

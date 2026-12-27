@@ -56,7 +56,23 @@ export function removeWorktree(projectDir, taskId) {
 export const hasNewCommits = (cwd, base) =>
   Number(run(cwd, ['rev-list', '--count', '--end-of-options', `${base}..HEAD`, '--']).stdout) > 0;
 
-export function mergeBaseIn(cwd, base) {
+export const headOf = (cwd) => run(cwd, ['rev-parse', '--verify', 'HEAD']).stdout.trim();
+
+/** Leaves exactly what is committed, plus ignored files such as installed dependencies. */
+export function discardUncommitted(projectDir, taskId) {
+  // Without its .git file the worktree directory resolves to the owner's repository.
+  if (!onTaskBranch(projectDir, taskId)) throw new Error(`${taskId}: worktree is not on its task branch`);
+  const { dir } = paths(projectDir, taskId);
+  run(dir, ['reset', '-q', '--hard']);
+  run(dir, ['clean', '-ffdq']);
+}
+
+export function writeDiff(cwd, base, path) {
+  run(cwd, ['diff', '--no-color', '--no-ext-diff', `--output=${path}`, '--end-of-options', `${base}...HEAD`, '--']);
+}
+
+/** keepConflict leaves a conflicting merge in progress, for a worker that may commit but not merge. */
+export function mergeBaseIn(cwd, base, { keepConflict = false } = {}) {
   const fallback = { 'user.name': 'ggwp', 'user.email': 'ggwp@localhost' };
   const identity = Object.entries(fallback).flatMap(([key, value]) =>
     run(cwd, ['config', key], [0, 1]).status === 0 ? [] : ['-c', `${key}=${value}`]);
@@ -72,7 +88,7 @@ export function mergeBaseIn(cwd, base) {
 
   // A merge that was already in progress is not ours to abort.
   const conflict = !wasMerging && run(cwd, ['diff', '--name-only', '--diff-filter=U']).stdout !== '';
-  if (!wasMerging && merging()) run(cwd, ['merge', '--abort']);
+  if (!wasMerging && merging() && !(conflict && keepConflict)) run(cwd, ['merge', '--abort']);
   if (conflict) return 'conflict';
   throw new Error(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
 }

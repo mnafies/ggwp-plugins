@@ -61,7 +61,7 @@ export function stubPlan(dir, plan) {
   const path = join(dir, '.ggwp/tmp/stub-plan.json');
   mkdirSync(dirname(path), { recursive: true });
   writeJson(path, plan);
-  rmSync(`${path}.used`, { force: true });
+  for (const kept of ['used', 'calls']) rmSync(`${path}.${kept}`, { force: true });
   return { GGWP_CLAUDE_BIN: STUB, GGWP_STUB_PLAN: path };
 }
 

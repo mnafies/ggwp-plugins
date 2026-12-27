@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stands in for `claude -p` in tests: plays the next entry of GGWP_STUB_PLAN for this role and task.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -32,6 +32,8 @@ function take(planPath, key) {
 async function main(planPath) {
   const key = `${process.env.GGWP_ROLE}:${process.env.GGWP_TASK}`;
   const entry = take(planPath, key);
+  // What each worker was started with, one JSON line per call.
+  appendFileSync(`${planPath}.calls`, `${JSON.stringify({ key, args: process.argv.slice(2) })}\n`);
   if (!entry) {
     process.stderr.write(`stub: no entry left for ${key}\n`);
     process.exitCode = 1;

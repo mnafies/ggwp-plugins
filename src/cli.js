@@ -3,7 +3,8 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ConfigError, loadAgents, loadProject } from './config.js';
 import { openDb } from './db.js';
-import { runChecks } from './gate.js';
+import { logTail, runChecks } from './gate.js';
+import { AlreadyRunning, runScheduler } from './scheduler.js';
 import {
   TaskError, addFix, approveDoc, approveRisk, drop, importPlan, keep, record, redirect, status, waive,
 } from './tasks.js';
@@ -115,8 +116,7 @@ const commands = {
         console.log('checks passed');
         return;
       }
-      const tail = readFileSync(logPath, 'utf8').trimEnd().split('\n').slice(-40).join('\n');
-      console.error(`checks failed: ${failed}\n${tail}`);
+      console.error(`checks failed: ${failed}\n${logTail(logPath)}`);
       process.exitCode = 1;
     },
   },
@@ -128,6 +128,13 @@ const commands = {
         console.error(`baseline failed: ${failed} (log: ${logPath})`);
         process.exitCode = 1;
       }
+    },
+  },
+  run: {
+    async run(dir) {
+      const { stopped, reason } = await runScheduler(dir);
+      console.log(reason ? `${stopped}: ${reason.replace(/\s+/g, ' ')}` : stopped);
+      console.log(summary(withDb(dir, status)));
     },
   },
   status: {
@@ -175,6 +182,9 @@ try {
   } else if (err instanceof ConfigError || err instanceof TaskError) {
     console.error(err.message);
     process.exitCode = 1;
+  } else if (err instanceof AlreadyRunning) {
+    console.error(err.message);
+    process.exitCode = 4;
   } else {
     throw err;
   }
