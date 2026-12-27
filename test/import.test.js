@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { status } from '../src/tasks.js';
-import { DOC, R, T, count, ggwp, git, importFile, ready, tmpProject, writeDoc } from './helpers.js';
+import { DOC, R, T, count, ggwp, git, importFile, importRaw, ready, tmpProject, writeDoc } from './helpers.js';
 
 const rows = (db, sql) => db.prepare(sql).all().map((r) => ({ ...r }));
 const setStatus = (db, id, value) => db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run(value, id);
@@ -80,6 +80,46 @@ test('import refuses an unapproved doc', () => {
   assert.equal(r.code, 1);
   assert.match(r.stderr, /not approved/);
   assert.equal(count(db, 'tasks'), 0);
+});
+test('import rejects a plan whose requirements differ from the doc', () => {
+  const one = { requirements: [R('R-01')], tasks: [T('a', ['R-01'])] };
+  const two = { requirements: [R('R-01'), R('R-02')], tasks: [T('a', ['R-01', 'R-02'])] };
+  for (const [inDoc, plan, msg] of [
+    [[], one, /lists no requirements/],
+    [[R('R-01'), R('R-02')], one, /^R-02 is in the doc but not in the plan$/m],
+    [[R('R-01')], two, /^R-02 is not in the doc$/m],
+  ]) {
+    const { dir, db } = ready();
+    writeDoc(dir, DOC, inDoc);
+    assert.equal(ggwp(dir, 'doc', 'approve', DOC).code, 0);
+    const r = importRaw(dir, plan);
+    assert.equal(r.code, 1, String(msg));
+    assert.match(r.stderr, msg);
+    assert.equal(count(db, 'tasks') + count(db, 'requirements'), 0);
+  }
+});
+test('requirement lines in the doc may be list items', () => {
+  const { dir } = ready();
+  writeFileSync(join(dir, DOC), 'See R-07 and R-08: not a line of its own\n\n- R-01: one\n  * R-02 : two\n');
+  assert.equal(ggwp(dir, 'doc', 'approve', DOC).code, 0);
+  const r = importRaw(dir, { requirements: [R('R-01'), R('R-02')], tasks: [T('a', ['R-01', 'R-02'])] });
+  assert.equal(r.code, 0, r.stderr);
+});
+test('a doc changed after approval must be approved again', () => {
+  const { dir, db } = ready();
+  const plan = { requirements: [R('R-01'), R('R-02')], tasks: [T('a', ['R-01', 'R-02'])] };
+  writeDoc(dir, DOC, plan.requirements);
+  const r = importRaw(dir, plan);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /^doc changed since approval; approve it again$/m);
+  assert.equal(count(db, 'tasks') + count(db, 'requirements'), 0);
+
+  assert.equal(ggwp(dir, 'doc', 'approve', DOC).code, 0);
+  assert.equal(importRaw(dir, plan).code, 0);
+  rmSync(join(dir, DOC));
+  const gone = importRaw(dir, plan);
+  assert.equal(gone.code, 1);
+  assert.match(gone.stderr, /does not exist/);
 });
 test('a worker cannot approve a doc', () => {
   const { dir, db } = ready();

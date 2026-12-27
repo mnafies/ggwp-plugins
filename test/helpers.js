@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,9 +80,12 @@ function must(r) {
   if (r.code !== 0) throw new Error(`ggwp exited ${r.code}: ${r.stderr}`);
 }
 
-export function writeDoc(dir, path) {
+const docText = (requirements) =>
+  `# plan\n\n## Requirements\n\n${requirements.map((r) => `${r?.id}: ${r?.title}\n`).join('')}`;
+
+export function writeDoc(dir, path, requirements = [R('R-01')]) {
   mkdirSync(dirname(join(dir, path)), { recursive: true });
-  writeFileSync(join(dir, path), '# plan\n');
+  writeFileSync(join(dir, path), docText(requirements));
 }
 
 /** Initialised project with an approved doc and a clean checkout. */
@@ -96,11 +99,22 @@ export function ready(options) {
   return { dir, db: openDb(dir), doc: DOC };
 }
 
-export function importFile(dir, plan) {
+/** Imports the plan as it is, whatever the doc says. */
+export function importRaw(dir, plan) {
   mkdirSync(join(dir, '.ggwp/tmp'), { recursive: true });
   const path = join(dir, '.ggwp/tmp/plan.json');
   writeJson(path, { doc: DOC, ...plan });
   return ggwp(dir, 'import', path);
+}
+
+/** Imports the plan after the owner revised and approved an existing doc to list the same requirements. */
+export function importFile(dir, plan) {
+  const { doc = DOC, requirements } = plan;
+  if (existsSync(join(dir, doc)) && readFileSync(join(dir, doc), 'utf8') !== docText(requirements)) {
+    writeDoc(dir, doc, requirements);
+    must(ggwp(dir, 'doc', 'approve', doc));
+  }
+  return importRaw(dir, plan);
 }
 
 export const R = (id) => ({ id, title: `Requirement ${id}` });

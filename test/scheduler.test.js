@@ -42,6 +42,7 @@ function project(plan, { tasks = [T('a', ['R-01'])], tests, testCommand, agents 
 
 const head = (dir, ref = 'master') => git(dir, 'rev-parse', ref);
 const task = (db, id = 'T-01') => ({ ...db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) });
+const schedulerPid = (db) => db.prepare("SELECT value FROM meta WHERE key = 'scheduler_pid'").get()?.value;
 const events = (db, kind, id = 'T-01') =>
   db.prepare('SELECT at, detail, log_path FROM events WHERE task_id = ? AND kind = ? ORDER BY id').all(id, kind);
 const show = (dir, path) => git(dir, 'show', `master:${path}`);
@@ -88,7 +89,7 @@ test('two independent tasks run at the same time in separate worktrees', async (
   assert.equal(show(dir, 'src/b/b.js'), 'b');
   assert.deepEqual(readdirSync(join(dir, '.ggwp/worktrees')), []);
   assert.equal(git(dir, 'status', '--porcelain'), '');
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM meta WHERE key = 'scheduler_pid'").get().n, 0);
+  assert.equal(schedulerPid(db), undefined);
 });
 
 test('failing checks never reach done and block after three attempts', async () => {
@@ -184,7 +185,7 @@ test('run refuses a dirty checkout, the wrong branch and a missing base branch',
   assert.match(missing.stderr, /base_branch/);
 
   assert.equal(task(db).status, 'backlog');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM meta').get().n, 0);
+  assert.equal(schedulerPid(db), undefined);
 });
 
 test('second scheduler is refused, even when the checkout is dirty', async () => {
@@ -195,7 +196,7 @@ test('second scheduler is refused, even when the checkout is dirty', async () =>
   assert.equal(r.code, 4);
   assert.match(r.stderr, new RegExp(`\\b${process.pid}\\b`));
   await assert.rejects(runScheduler(dir), AlreadyRunning);
-  assert.equal(db.prepare('SELECT value FROM meta').get().value, String(process.pid));
+  assert.equal(schedulerPid(db), String(process.pid));
 });
 
 test('a dead scheduler does not keep the next one out', async () => {

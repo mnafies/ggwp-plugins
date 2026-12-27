@@ -1,4 +1,5 @@
-import { realpathSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { tx } from './db.js';
 
@@ -20,10 +21,37 @@ function docPath(dir, path) {
   return relative(realpathSync.native(dir), isFile(full) ? realpathSync.native(full) : full);
 }
 
+function readDoc(dir, path) {
+  const full = resolve(dir, path);
+  return isFile(full) ? readFileSync(full) : reject(`doc "${path}" does not exist`);
+}
+
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+// The line format that skills/idea/SKILL.md prescribes.
+const DOC_REQUIREMENT = /^\s*(?:[-*]\s+)?(R-\d+)\s*:/gm;
+
 export function approveDoc(db, path, dir = process.cwd()) {
-  if (!isFile(resolve(dir, path))) reject(`doc "${path}" does not exist`);
-  db.prepare(`INSERT INTO docs VALUES(?, ?)
-    ON CONFLICT(path) DO UPDATE SET approved_at = excluded.approved_at`).run(docPath(dir, path), now());
+  const doc = docPath(dir, path);
+  const hash = sha256(readDoc(dir, path));
+  tx(db, () => {
+    db.prepare(`INSERT INTO docs VALUES(?, ?)
+      ON CONFLICT(path) DO UPDATE SET approved_at = excluded.approved_at`).run(doc, now());
+    db.prepare('INSERT OR REPLACE INTO meta VALUES(?, ?)').run(`doc-sha:${doc}`, hash);
+  });
+}
+
+/** The plan must name exactly the requirements of the doc, as the owner approved it. */
+function checkDoc(db, dir, doc, requirements) {
+  const content = readDoc(dir, doc);
+  const approved = db.prepare('SELECT value FROM meta WHERE key = ?').get(`doc-sha:${doc}`)?.value;
+  if (sha256(content) !== approved) reject('doc changed since approval; approve it again');
+
+  const inDoc = new Set([...content.toString().matchAll(DOC_REQUIREMENT)].map((m) => m[1]));
+  if (!inDoc.size) reject(`doc "${doc}" lists no requirements; write each on its own line as "R-01: title"`);
+  const inPlan = new Set(requirements.map((r) => r.id));
+  for (const id of inDoc) if (!inPlan.has(id)) reject(`${id} is in the doc but not in the plan`);
+  for (const id of inPlan) if (!inDoc.has(id)) reject(`${id} is not in the doc`);
 }
 
 /** The plan file is written by a model, so every field is checked before use. */
@@ -102,6 +130,7 @@ export function importPlan(db, input, dir = process.cwd()) {
     if (!db.prepare('SELECT 1 FROM docs WHERE path = ? AND approved_at IS NOT NULL').get(doc)) {
       reject(`doc "${doc}" is not approved; run: ggwp doc approve <path>`);
     }
+    checkDoc(db, dir, doc, requirements);
 
     const findRequirement = db.prepare('SELECT doc, title, waived_reason FROM requirements WHERE id = ?');
     const isCovered = db.prepare(`SELECT 1 FROM task_requirements l JOIN tasks t ON t.id = l.task_id
