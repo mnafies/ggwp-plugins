@@ -53,6 +53,8 @@ shows progress, time left, what needs you, each worker's current action, the boa
 skills, MCP servers and the subscription quota. The status bar shows the percentage, and a notification tells you when
 something new needs you.
 
+- Each running task shows whether its worker process is alive, the commands it runs now (read from the process table), the
+  step and last line of a running check, and the worker's last actions.
 - Progress weighs each task by its stage: in progress 30%, checks 70%, review 85%, done 100%.
 - Time left is the usual working time of finished tasks, spread over the parallel slots and never shorter than the
   longest dependency chain. It leaves out time spent waiting for you, and appears after the first task is done.

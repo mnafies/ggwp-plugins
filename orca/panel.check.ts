@@ -28,10 +28,12 @@ export default defineCheck({
     workers: { running: 2, limit: 3 },
     working: [
       { id: 'T-04', title: 'Keranjang', status: 'in_progress', attempts: 1, role: 'developer', model: 'claude-opus-5-6',
-        activity: 'Edit src/cart.ts', since: '2026-12-27T15:00:00Z', usage: { ...usage, skills: { tdd: 1 }, mcp: { github: 2 } }, check: null },
+        activity: 'Edit src/cart.ts', since: '2026-12-27T15:00:00Z', usage: { ...usage, skills: { tdd: 1 }, mcp: { github: 2 } }, check: null,
+        actions: [{ at: '2026-12-27T15:03:00Z', kind: 'tool', text: 'Edit src/cart.ts' }, { at: '2026-12-27T15:02:00Z', kind: 'says', text: 'Fixing the total' }],
+        process: { since: 1_798_388_000_000, commands: [{ command: 'ggwp check', since: 1_798_388_050_000 }] } },
       { id: 'T-05', title: 'Login', status: 'testing', attempts: 0, role: null, model: null, activity: null,
         since: '2026-12-27T15:04:00Z', usage,
-        check: { step: 'test', started: 1_798_388_000_000, line: 'Running tests/a.rs', written: 1_798_388_100_000 } }
+        check: { step: 'test', started: 1_798_388_000_000, line: 'Running tests/a.rs', written: 1_798_388_100_000 }, actions: [], process: false }
     ],
     waiting_on: { id: 'T-04', tasks: 56 },
     recent: [{ task_id: 'T-04', at: '2026-12-27T15:00:00Z', kind: 'blocked', detail: 'no disk space' }, { task_id: 'T-01', at: '2026-12-27T14:00:00Z', kind: 'done', detail: null }],

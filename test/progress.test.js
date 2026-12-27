@@ -50,6 +50,13 @@ test('a run records model, activity, tools, skills, MCP servers and tokens while
   assert.deepEqual([r.tools, r.skills, r.mcp].map((x) => JSON.parse(x)), [{ Read: 1, Bash: 1 }, { tdd: 1 }, { github: 1 }]);
   assert.deepEqual([r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens], [5, 15, 100, 7]);
 
+  run.onEvent(says('m3', {}, { type: 'text', text: 'Now the tests.\nMore.' }));
+  run.onEvent({ type: 'user' });
+  assert.equal(row(db).activity, 'thinking');
+  assert.deepEqual(db.prepare('SELECT kind, text FROM actions ORDER BY id').all().map((a) => [a.kind, a.text]), [
+    ['tool', 'Read src/a.js'], ['tool', 'Skill tdd'], ['tool', 'mcp__github__get_issue'], ['tool', 'Bash npm test'], ['says', 'Now the tests.'],
+  ]);
+
   run.onEvent({ type: 'result', total_cost_usd: 0.5, num_turns: 4, usage: { input_tokens: 6, output_tokens: 99 } });
   run.end('report');
   r = row(db);

@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { loadAgents } from '../src/config.js';
 import { openDb } from '../src/db.js';
 import { overview } from '../src/progress.js';
+import { schedulerPid } from '../src/tasks.js';
+import { readTable, workerProcesses } from './processes.js';
 
 const stateOf = (path) => join(path, '.ggwp/state.db');
 const changed = (path) => Math.max(...[stateOf(path), `${stateOf(path)}-wal`]
@@ -56,10 +58,17 @@ export function readView(workspace) {
   try {
     const db = openDb(path);
     try {
+      const table = schedulerPid(db) === null ? null : readTable();
+      const processes = table && workerProcesses(table, schedulerPid(db));
       const { columns, needs_you, dropped, working, recent, ...rest } = overview(db, loadAgents(path).limits);
       return {
         kind: 'ok', ...head, ...rest, dropped,
-        working: working.map((w) => ({ ...w, check: w.role === 'reviewer' ? null : currentCheck(path, w) })),
+        working: working.map((w) => ({
+          ...w,
+          check: w.role === 'reviewer' ? null : currentCheck(path, w),
+          // null: not known. Otherwise the worker's process, or false when there is none.
+          process: processes && (processes[w.id] ?? false),
+        })),
         recent: recent.map((e) => ({ ...e, detail: e.detail?.slice(0, 200) ?? null })),
         needs_you: needs_you.slice(0, 50).map((n) => ({ id: n.id, reason: String(n.reason ?? '').slice(0, 300) })),
         columns: Object.fromEntries(Object.entries(columns)

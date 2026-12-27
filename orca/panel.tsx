@@ -1,6 +1,6 @@
 import {
   atom, Badge, Callout, Card, Collapsible, EmptyState, Heading, KeyValue, List, ListItem, plugin, Progress, read,
-  RelativeTime, Row, set, Skeleton, Stack, Text, type PanelContext, type Tone
+  RelativeTime, Row, set, Skeleton, Spinner, Stack, Text, type PanelContext, type Tone
 } from 'orca'
 
 type Counts = Record<string, number>
@@ -12,6 +12,8 @@ type Working = {
   id: string; title: string; status: string; attempts: number; role: string | null; model: string | null
   activity: string | null; since: string | null; usage: Usage
   check: { step: string | null; started: number; line: string; written: number } | null
+  actions: { at: string; kind: string; text: string }[]
+  process: { since: number; commands: { command: string; since: number }[] } | false | null
 }
 type Column = { count: number; tasks: { id: string; title: string; attempts: number; note: string | null }[] }
 type View =
@@ -110,9 +112,47 @@ function Summary({ v }: { v: Ok }) {
 }
 
 function doing(w: Working) {
-  if (w.role) return w.activity ?? 'Memulai'
-  if (w.status === 'in_progress' && !w.usage.runs) return 'Agent bekerja. Aksinya tercatat mulai ggwp 0.2.0.'
+  if (w.role) return w.activity === 'thinking' ? 'Berpikir' : w.activity ?? 'Memulai'
+  if (w.process) return w.process.commands.length ? 'Agent menunggu perintah selesai' : 'Agent berpikir atau mengedit file'
   return STAGES[w.status] ?? w.status
+}
+
+/** Proof of life: a worker's process, the program's own step, or neither. */
+function Pulse({ w }: { w: Working }) {
+  // Checks and merges are the program's work; between two workers there is briefly no process either.
+  const alive = w.process || !w.role
+  if (w.process === null) return null
+  return alive ? (
+    <Row gap="xs">
+      <Spinner label="Hidup" labelHidden />
+      <Text size="xs" tone="success">{w.process ? 'Agent hidup sejak ' : 'ggwp bekerja'}</Text>
+      {w.process ? <Text size="xs"><RelativeTime at={w.process.since} format="short" tone="success" /></Text> : null}
+    </Row>
+  ) : <Text size="xs" tone="danger">Proses agent tidak ditemukan. Kalau tetap begini lebih dari semenit, kemungkinan macet.</Text>
+}
+
+function Commands({ w }: { w: Working }) {
+  if (!w.process || !w.process.commands.length) return null
+  return (
+    <Stack gap="none">
+      <Text size="xs" weight="medium">Perintah yang sedang jalan</Text>
+      {w.process.commands.map((c, i) => (
+        <Text key={i} size="xs"><RelativeTime at={c.since} format="duration" muted />{` · ${c.command}`}</Text>
+      ))}
+    </Stack>
+  )
+}
+
+function Actions({ w }: { w: Working }) {
+  if (!w.actions.length) return null
+  return (
+    <Stack gap="none">
+      <Text size="xs" weight="medium">Aksi terakhir</Text>
+      {w.actions.map((a, i) => (
+        <Text key={i} size="xs" muted><RelativeTime at={Date.parse(a.at)} format="short" muted />{` · ${a.kind === 'says' ? `“${a.text}”` : a.text}`}</Text>
+      ))}
+    </Stack>
+  )
 }
 
 function Recent({ v }: { v: Ok }) {
@@ -136,7 +176,9 @@ function Worker({ w }: { w: Working }) {
   return (
     <Card title={`${w.id} · ${w.title}`} description={w.role ? `${ROLES[w.role] ?? w.role} · ${w.model ?? 'memulai'}` : undefined}>
       <Stack gap="xs">
+        <Pulse w={w} />
         <Text size="sm">{doing(w)}</Text>
+        <Commands w={w} />
         {w.check && (
           <Text size="xs" muted>
             {`Pengecekan${w.check.step ? ` (${STEPS[w.check.step]})` : ''} sejak `}
@@ -150,6 +192,7 @@ function Worker({ w }: { w: Working }) {
           {w.usage.runs ? ` · ${actions(w.usage)} aksi · ${tokens(processed(w.usage))} token diproses` : ''}
           {w.attempts ? ` · percobaan ke-${w.attempts + 1}` : ''}
         </Text>
+        <Actions w={w} />
         {used.filter(Boolean).map((line) => <Text key={String(line)} size="xs" muted>{line}</Text>)}
       </Stack>
     </Card>

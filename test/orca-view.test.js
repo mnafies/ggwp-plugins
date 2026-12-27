@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { currentCheck, pickWorkspace, readView } from '../orca/view.js';
+import { elapsed, parseTable, workerProcesses } from '../orca/processes.js';
 import { block } from '../src/tasks.js';
 import { R, T, importFile, ready } from './helpers.js';
 
@@ -62,4 +63,25 @@ test('a running check shows its step and last line; an ended or earlier one does
     assert.equal(currentCheck(dir, task), null);
   }
   rmSync(dir, { recursive: true });
+});
+
+test('the process table shows which workers live and what they run', () => {
+  assert.deepEqual(['00:05', '01:02:03', '2-00:00:01', 'x'].map(elapsed), [5000, 3_723_000, 172_801_000, 0]);
+  const table = parseTable(`
+    10     1    20:00 node /a b/bin/ggwp run
+    11    10    19:00 claude -p # T-01: format backend --model opus
+    12    11    18:00 /opt/homebrew/bin/bash -c source '/x/snap.sh'
+    13    12    18:00 node /Users/me/plugins/0.1.0/bin/ggwp check
+    14    12    18:00 tail -80
+    15    13    17:00 sh -c cd backend && cargo test
+    16    15    17:00 /Users/me/.rustup/bin/cargo test --locked
+    17    16    00:03 /Users/me/target/out/webhook-95b40be40d63a5a4
+    18    10    00:01 claude -p # T-02: other
+    19     1    00:01 claude -p # T-03: someone else's
+  `);
+  const found = workerProcesses(table, 10, 2_000_000);
+  assert.deepEqual(Object.keys(found), ['T-01', 'T-02']);
+  assert.equal(found['T-01'].since, 2_000_000 - 19 * 60_000);
+  assert.deepEqual(found['T-01'].commands.map((c) => c.command), ['ggwp check', 'cargo test --locked', 'webhook']);
+  assert.deepEqual(found['T-02'].commands, []);
 });

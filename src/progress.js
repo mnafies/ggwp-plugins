@@ -94,6 +94,8 @@ export function overview(db, { parallel }, now = Date.now()) {
   const runs = db.prepare('SELECT * FROM runs ORDER BY id').all().map((r) => ({
     ...r, tools: JSON.parse(r.tools), skills: JSON.parse(r.skills), mcp: JSON.parse(r.mcp),
   }));
+  const actions = db.prepare(`SELECT a.at, a.kind, a.text FROM actions a JOIN runs r ON r.id = a.run_id
+    WHERE r.task_id = ? ORDER BY a.id DESC LIMIT 6`);
   const working = tasks.filter((t) => owned.get(t.id)).map((t) => {
     const mine = runs.filter((r) => r.task_id === t.id);
     const run = mine.findLast((r) => r.ended_at === null);
@@ -109,6 +111,7 @@ export function overview(db, { parallel }, now = Date.now()) {
       activity: run?.activity ?? null,
       since: run?.started_at ?? stage?.at ?? null,
       spent_ms: spent.get(t.id),
+      actions: actions.all(t.id).map((a) => ({ ...a })),
       usage: usage(mine),
     };
   });

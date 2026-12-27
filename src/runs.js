@@ -33,6 +33,9 @@ export function startRun(db, taskId, role) {
       .run(...Object.values(fields), id);
   });
 
+  const act = (kind, text) => quietly(() => db.prepare('INSERT INTO actions(run_id, at, kind, text) VALUES(?, ?, ?, ?)')
+    .run(id, now(), kind, text));
+
   const used = { tools: {}, skills: {}, mcp: {} };
   const messages = new Map(); // one message arrives as several events, each repeating its usage
   const sum = (field) => [...messages.values()].reduce((total, usage) => total + (usage[field] ?? 0), 0);
@@ -51,8 +54,11 @@ export function startRun(db, taskId, role) {
       if (usage) messages.set(message, usage);
       let activity = 'thinking';
       for (const part of Array.isArray(content) ? content : []) {
+        const said = part.type === 'text' && part.text.trim().split('\n', 1)[0].slice(0, 160);
+        if (said) act('says', said);
         if (part.type !== 'tool_use' || part.name === 'StructuredOutput') continue;
         activity = describe(part);
+        act('tool', activity);
         if (part.name === 'Skill') count(used.skills, String(part.input?.skill ?? 'unknown'));
         else if (part.name.startsWith('mcp__')) count(used.mcp, part.name.split('__')[1]);
         else count(used.tools, part.name);
@@ -66,6 +72,7 @@ export function startRun(db, taskId, role) {
         cache_write_tokens: sum('cache_creation_input_tokens'),
       });
     }
+    if (event.type === 'user') save({ activity: 'thinking' }); // the tool has answered
     if (event.type === 'result') {
       const { usage, total_cost_usd, num_turns } = event;
       save({
