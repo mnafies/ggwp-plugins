@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { loadAgents } from './config.js';
 import { openDb } from './db.js';
-import { status } from './tasks.js';
+import { schedulerPid, status } from './tasks.js';
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'";
 
@@ -125,7 +125,8 @@ export function startBoard(projectDir, port = 4477) {
     if (req.method !== 'GET' || req.url !== '/api/status') return send(res, 404, 'text/plain', 'not found');
     try {
       const result = status(db);
-      const running = db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE pid IS NOT NULL').get().n;
+      const running = schedulerPid(db) === null
+        ? 0 : db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE pid IS NOT NULL').get().n;
       return send(res, 200, 'application/json', JSON.stringify({
         ...result,
         workers: { running, limit: loadAgents(projectDir).limits.parallel },

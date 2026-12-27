@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { startBoard } from '../src/board.js';
@@ -13,11 +13,14 @@ const BIN = fileURLToPath(new URL('../bin/ggwp', import.meta.url));
 
 let dir, db, server, port, url;
 
+const setScheduler = (pid) => db.prepare("INSERT OR REPLACE INTO meta VALUES('scheduler_pid', ?)").run(String(pid));
+
 before(async () => {
   ({ dir, db } = ready());
   const plan = { requirements: [R('R-1'), R('R-2')], tasks: [T('a', ['R-1', 'R-2']), T('b', ['R-2']), T('c', ['R-1'])] };
   assert.equal(importFile(dir, plan).code, 0);
   update(db, 'T-01', { pid: process.pid });
+  setScheduler(process.pid);
   block(db, 'T-02', 'gate broke');
   drop(db, 'T-03', 'not needed');
   writeAgents(dir, { limits: { parallel: 5 } });
@@ -53,6 +56,15 @@ test('status api returns coverage, workers and dropped count', async () => {
   assert.equal(body.dropped, 1);
   const { workers, dropped, ...rest } = body;
   assert.deepEqual(rest, status(db));
+});
+
+test('no worker is running when the scheduler is dead', async () => {
+  setScheduler(spawnSync('true').pid);
+  try {
+    assert.equal((await (await fetch(`${url}api/status`)).json()).workers.running, 0);
+  } finally {
+    setScheduler(process.pid);
+  }
 });
 
 test('server binds to loopback only', () => assert.equal(server.address().address, '127.0.0.1'));

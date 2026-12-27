@@ -2,6 +2,15 @@
 const running = new Set();
 let forwarding = false;
 
+export function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM'; // it exists but belongs to someone else
+  }
+}
+
 export function killGroup(pid) {
   try {
     process.kill(-pid, 'SIGKILL');

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { TransitionError, addDiscovered, block, fail, move, promote, requeue, status } from '../src/tasks.js';
 import { R, T, ggwp, importFile, ready, toInProgress } from './helpers.js';
@@ -10,6 +11,7 @@ function setup(tasks = [T('a', ['R-01'])], requirements = [R('R-01')]) {
   assert.equal(r.code, 0, r.stderr);
   return project;
 }
+const UNCOVERED = { id: 'R-01', reason: 'no open task: add a task or waive' };
 const task = (db, id = 'T-01') => ({ ...db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) });
 const events = (db, id = 'T-01') => db.prepare('SELECT kind, detail, log_path FROM events WHERE task_id = ? ORDER BY id')
   .all(id).map((e) => ({ ...e }));
@@ -112,7 +114,7 @@ test('drop stores the reason and clears what was waiting', () => {
   ok(dir, 'decide', 'T-01', 'drop', '--reason', 'not needed');
   const t = task(db);
   assert.deepEqual([t.status, t.reason, t.needs_you, t.triage], ['dropped', 'not needed', null, 0]);
-  assert.deepEqual(status(db).needs_you, []);
+  assert.deepEqual(status(db).needs_you, [UNCOVERED]);
 });
 
 test('redirect sends a blocked task back to todo with a note', () => {
@@ -158,7 +160,10 @@ test('waive proves a requirement, including a changed one', () => {
   const { dir, db } = setup();
   db.exec('UPDATE requirements SET stale = 1');
   ok(dir, 'waive', 'R-01', '--reason', 'later');
-  const s = status(db);
+  let s = status(db);
+  assert.deepEqual([s.coverage.proven, s.complete, s.needs_you], [1, false, []]);
+  ok(dir, 'decide', 'T-01', 'drop', '--reason', 'x');
+  s = status(db);
   assert.deepEqual([s.coverage.proven, s.complete, s.needs_you], [1, true, []]);
   assert.equal(db.prepare('SELECT waived_reason FROM requirements').get().waived_reason, 'later');
 });
@@ -189,6 +194,39 @@ test('all tasks dropped leaves the requirement uncovered', () => {
   const s = status(db);
   assert.deepEqual(s.coverage, { total: 1, with_task: 0, proven: 0 });
   assert.equal(s.complete, false);
+  assert.deepEqual(s.needs_you, [UNCOVERED]);
+  ok(dir, 'waive', 'R-01', '--reason', 'x');
+  assert.deepEqual([status(db).needs_you, status(db).complete], [[], true]);
+});
+
+test('open work without a requirement keeps the project incomplete', () => {
+  const { dir, db } = setup();
+  for (const to of ['todo', 'in_progress', 'testing', 'review', 'done']) move(db, 'T-01', to);
+  addDiscovered(db, { title: 'Slow query', description: 'Add an index' });
+  let s = status(db);
+  assert.deepEqual([s.coverage.proven, s.complete], [1, false]);
+  ok(dir, 'decide', 'T-02', 'keep');
+  assert.equal(status(db).complete, false);
+  ok(dir, 'decide', 'T-02', 'drop', '--reason', 'x');
+  assert.equal(status(db).complete, true);
+});
+
+test('work that no scheduler owns needs the owner', () => {
+  const { db } = setup(['a', 'b', 'c', 'd', 'e'].map((k) => T(k, ['R-01'])));
+  const put = db.prepare('UPDATE tasks SET status = ?, needs_you = ? WHERE id = ?');
+  put.run('in_progress', null, 'T-01');
+  put.run('testing', null, 'T-02');
+  put.run('review', null, 'T-03');
+  put.run('review', 'risk approval', 'T-04');
+  const waiting = { id: 'T-04', reason: 'risk approval' };
+  const stopped = ['T-01', 'T-02', 'T-03'].map((id) => ({ id, reason: 'scheduler stopped: run ggwp run' }));
+  assert.deepEqual(status(db).needs_you, [...stopped, waiting]);
+
+  const setPid = db.prepare("INSERT OR REPLACE INTO meta VALUES('scheduler_pid', ?)");
+  setPid.run(String(spawnSync('true').pid));
+  assert.deepEqual(status(db).needs_you, [...stopped, waiting]);
+  setPid.run(String(process.pid));
+  assert.deepEqual(status(db).needs_you, [waiting]);
 });
 
 test('a project without requirements is not complete', () => {

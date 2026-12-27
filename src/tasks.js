@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { tx } from './db.js';
+import { isAlive } from './procs.js';
 
 export class TaskError extends Error {}
 export class TransitionError extends TaskError {}
@@ -356,6 +357,12 @@ export function waive(db, id, reason) {
   });
 }
 
+/** The pid of the running scheduler, or null when none is alive. */
+export function schedulerPid(db) {
+  const pid = Number(db.prepare("SELECT value FROM meta WHERE key = 'scheduler_pid'").get()?.value);
+  return pid && isAlive(pid) ? pid : null;
+}
+
 /** A deferred transaction: one snapshot, without taking the write lock from the scheduler. */
 export function status(db) {
   db.exec('BEGIN');
@@ -375,24 +382,32 @@ function readStatus(db) {
   }));
 
   const requirements = db.prepare('SELECT id, waived_reason, stale FROM requirements ORDER BY id').all();
+  const uncovered = [];
   let with_task = 0;
   let proven = 0;
   for (const r of requirements) {
     const live = tasks.filter((t) => t.status !== 'dropped' && t.requirements.includes(r.id));
     if (live.length) with_task++;
+    else if (r.waived_reason === null) uncovered.push({ id: r.id, reason: 'no open task: add a task or waive' });
     if (!r.stale && (r.waived_reason !== null || (live.length && live.every((t) => t.status === 'done')))) proven++;
   }
+
+  const running = schedulerPid(db) !== null;
+  const waiting = tasks.flatMap(({ id, status, reason, needs_you }) => {
+    if (status === 'blocked') return [{ id, reason: reason ?? needs_you }];
+    if (needs_you !== null) return [{ id, reason: needs_you }];
+    return !running && WORKING.includes(status) ? [{ id, reason: 'scheduler stopped: run ggwp run' }] : [];
+  });
 
   return {
     columns: Object.fromEntries(STATUSES.map((s) => [s, tasks.filter((t) => t.status === s)])),
     coverage: { total: requirements.length, with_task, proven },
     needs_you: [
-      ...tasks.filter((t) => t.needs_you !== null || t.status === 'blocked').map((t) => ({
-        id: t.id,
-        reason: t.status === 'blocked' ? t.reason ?? t.needs_you : t.needs_you,
-      })),
+      ...waiting,
       ...requirements.filter((r) => r.stale).map((r) => ({ id: r.id, reason: 'requirement changed' })),
+      ...uncovered,
     ],
-    complete: requirements.length > 0 && proven === requirements.length,
+    complete: requirements.length > 0 && proven === requirements.length
+      && tasks.every((t) => TERMINAL.includes(t.status)),
   };
 }

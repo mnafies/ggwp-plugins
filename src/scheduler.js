@@ -3,24 +3,16 @@ import { loadAgents, loadProject } from './config.js';
 import { openDb, tx } from './db.js';
 import { checkoutState } from './git.js';
 import { runTask } from './pipeline.js';
-import { TaskError, block, promote, update } from './tasks.js';
+import { isAlive } from './procs.js';
+import { TaskError, block, promote, schedulerPid, update } from './tasks.js';
 
 export class AlreadyRunning extends Error {}
-
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === 'EPERM'; // it exists but belongs to someone else
-  }
-}
 
 /** One scheduler per project: the check and the claim are one transaction. */
 function claim(db) {
   tx(db, () => {
-    const pid = Number(db.prepare("SELECT value FROM meta WHERE key = 'scheduler_pid'").get()?.value);
-    if (pid && isAlive(pid)) throw new AlreadyRunning(`scheduler already running (pid ${pid})`);
+    const pid = schedulerPid(db);
+    if (pid) throw new AlreadyRunning(`scheduler already running (pid ${pid})`);
     db.prepare("INSERT OR REPLACE INTO meta VALUES('scheduler_pid', ?)").run(String(process.pid));
   });
 }

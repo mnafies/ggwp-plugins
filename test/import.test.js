@@ -183,7 +183,9 @@ test('status reports coverage and completeness', () => {
   db.prepare("UPDATE requirements SET waived_reason = 'later' WHERE id = 'R-02'").run();
   s = status(db);
   assert.deepEqual(s.coverage, { total: 2, with_task: 2, proven: 2 });
-  assert.equal(s.complete, true);
+  assert.equal(s.complete, false); // its task is still open
+  setStatus(db, 'T-02', 'done');
+  assert.equal(status(db).complete, true);
 
   // only dropped tasks: neither covered nor proven
   db.exec('UPDATE requirements SET waived_reason = NULL');
