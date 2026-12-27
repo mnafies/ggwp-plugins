@@ -39,8 +39,9 @@ async function work(job) {
     block(db, id, LEFT_BRANCH);
     return;
   }
-  const { acceptance_tests, attempts, protected_files } = getTask(db, id);
-  let needsTests = acceptance_tests && (attempts === 0 || protected_files === null);
+  const { acceptance_tests, protected_files } = getTask(db, id);
+  // Once only, whatever `attempts` says: a second baseline would hide what the developer changed since the first.
+  let needsTests = acceptance_tests && !lastDetail(job, 'tests-written');
   // Commits of an earlier run count once: the developer may find nothing left to do.
   const known = JSON.parse(protected_files ?? '[]');
   job.earlierWork = changedFiles(cwd, base).some((f) => !known.includes(f));
@@ -97,17 +98,15 @@ async function runWriter(job, role, prompt) {
 
 async function writeTests(job) {
   const { db, id, base, cwd } = job;
-  const before = headOf(cwd);
   const report = await runWriter(job, 'test-writer', taskPrompt(getTask(db, id)));
   if (!report) return false;
   if (!hasNewCommits(cwd, base)) return failed(job, 'no commit');
 
   const root = realpathSync(cwd);
   const files = report.test_files.map((f) => relative(root, resolve(root, f)));
-  const known = JSON.parse(getTask(db, id).protected_files ?? '[]');
-  update(db, id, { protected_files: JSON.stringify([...new Set([...known, ...files])]) });
+  update(db, id, { protected_files: JSON.stringify(files) });
   // The developer's changes to these files are measured from here.
-  if (headOf(cwd) !== before || !lastDetail(job, 'tests-written')) record(db, id, 'tests-written', headOf(cwd));
+  record(db, id, 'tests-written', headOf(cwd));
   return true;
 }
 

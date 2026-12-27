@@ -269,6 +269,31 @@ test('developer changing protected tests is refused', async () => {
   assert.equal(calls(dir, 'test-writer:T-01').length, 1);
 });
 
+for (const [decision, firstRun] of [
+  [['keep'], CRASH],
+  [['redirect', '--note', 'go on'], idle({ needs_help: 'which API?' })],
+]) {
+  test(`a weakened protected test is still caught after ${decision[0]}`, async () => {
+    const { dir, db, base } = project({
+      // The second entry must never be played: its commit would hide the developer's change.
+      'test-writer:T-01': [
+        work({ 't/a.test.js': 'strict\n' }, { result: { test_files: ['t/a.test.js'] } }),
+        work({ 't/b.test.js': 'more\n' }, { result: { test_files: ['t/b.test.js'] } }),
+      ],
+      'developer:T-01': [{ ...work({ 'src/a/a.js': 'a\n', 't/a.test.js': 'weak\n' }), ...firstRun }, idle()],
+      'reviewer:T-01': [reviewed()],
+    }, { tasks: [{ ...T('a', ['R-01']), acceptance_tests: true }], agents: { limits: { retries: 1 } } });
+    await runScheduler(dir);
+    assert.equal(task(db).attempts, 0);
+    assert.equal(ggwp(dir, 'decide', 'T-01', ...decision).code, 0);
+    await runScheduler(dir);
+    assert.equal(calls(dir, 'test-writer:T-01').length, 1);
+    assert.equal(calls(dir, 'developer:T-01').length, 2);
+    assert.deepEqual([task(db).status, task(db).reason], ['blocked', 'changed protected tests: t/a.test.js']);
+    assert.equal(head(dir), base);
+  });
+}
+
 test('ai attribution in a commit is refused', async () => {
   const { dir, db, base } = project({
     'developer:T-01': [work({ 'src/a/a.js': 'a\n' }, { message: 'x\n\nCo-Authored-By: Claude <x@example.invalid>' })],
@@ -387,6 +412,39 @@ test('checks run again on the merged tree before it reaches base', async () => {
   assert.equal(events(db, 'in_progress')[1].detail, 'checks failed: test');
   assert.equal(events(db, 'checks-passed').at(-1).detail, head(dir));
   assert.ok(inBase(dir).includes('owner.txt'));
+});
+
+test('tasks that reach the merge together are merged one at a time', async () => {
+  const keys = ['a', 'b', 'c'];
+  const ids = ['T-01', 'T-02', 'T-03'];
+  const { dir, db } = project(Object.fromEntries(keys.flatMap((k, i) => [
+    [`developer:${ids[i]}`, [work({ [`src/${k}/${k}.js`]: `${k}\n` }, { sleep_ms: 800 })]],
+    [`reviewer:${ids[i]}`, [reviewed()]],
+  ])), {
+    tasks: keys.map((k) => T(k, ['R-01'])),
+    // owner.txt only exists once base is merged in, so only merge-step checks leave marks.
+    // Each holds on until all three tasks are in review: the others arrive while it runs.
+    testCommand: `test ! -f owner.txt && exit 0
+      mark() { echo "$1 $(basename "$PWD")" >> ../../tmp/merge-checks; }
+      mark start
+      for i in $(seq 200); do
+        test "$(grep -c '^{"key":"reviewer' ../../tmp/stub-plan.json.calls)" = 3 && break
+        sleep 0.05
+      done
+      sleep 1
+      mark end`,
+  });
+  const run = runScheduler(dir);
+  await until(() => ids.every((id) => task(db, id).status === 'in_progress'));
+  commitInBase(dir, 'owner.txt', 'x'); // every task is now behind base
+  assert.deepEqual(await run, { stopped: 'idle' });
+
+  const marks = readFileSync(join(dir, '.ggwp/tmp/merge-checks'), 'utf8').trim().split('\n');
+  const order = marks.filter((m) => m.startsWith('start ')).map((m) => m.slice(6));
+  assert.deepEqual([...order].sort(), ids);
+  assert.deepEqual(marks, order.flatMap((id) => [`start ${id}`, `end ${id}`])); // no interval inside another
+  for (const id of ids) assert.deepEqual([task(db, id).status, task(db, id).attempts], ['done', 0], id);
+  for (const k of keys) assert.equal(show(dir, `src/${k}/${k}.js`), k);
 });
 
 test('critical review finding sends the task back', async () => {
