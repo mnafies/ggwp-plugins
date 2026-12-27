@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openDb } from '../src/db.js';
 
 const BIN = fileURLToPath(new URL('../bin/ggwp', import.meta.url));
 const TEST_COMMANDS = { pass: 'true', fail: 'false', none: '' };
@@ -16,6 +17,13 @@ const AGENTS = {
   risk_paths: [],
 };
 
+export const DOC = 'docs/ggwp/plan.md';
+
+const dirs = [];
+process.on('exit', () => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
 const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
 
 export function git(dir, ...args) {
@@ -24,7 +32,7 @@ export function git(dir, ...args) {
 
 export function tmpProject({ tests = 'pass' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ggwp test '));
-  process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+  dirs.push(dir);
   git(dir, 'init', '-q', '-b', 'master');
   git(dir, 'config', 'user.name', 'ggwp test');
   git(dir, 'config', 'user.email', 'test@example.invalid');
@@ -56,3 +64,33 @@ export function ggwp(dir, ...args) {
   });
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
+
+function must(r) {
+  if (r.code !== 0) throw new Error(`ggwp exited ${r.code}: ${r.stderr}`);
+}
+
+/** Initialised project with an approved doc and a clean checkout. */
+export function ready() {
+  const dir = tmpProject();
+  must(ggwp(dir, 'init'));
+  must(ggwp(dir, 'doc', 'approve', DOC));
+  git(dir, 'add', '.ggwp');
+  git(dir, 'commit', '-q', '-m', 'ggwp init');
+  return { dir, db: openDb(dir), doc: DOC };
+}
+
+export function importFile(dir, plan) {
+  mkdirSync(join(dir, '.ggwp/tmp'), { recursive: true });
+  const path = join(dir, '.ggwp/tmp/plan.json');
+  writeJson(path, { doc: DOC, ...plan });
+  return ggwp(dir, 'import', path);
+}
+
+export const R = (id) => ({ id, title: `Requirement ${id}` });
+
+export const T = (key, requirements, depends_on = []) => ({
+  key, title: `Task ${key}`, description: `Do ${key}`, acceptance: `${key} works`,
+  requirements, depends_on, paths: [`src/${key}/**`], acceptance_tests: false,
+});
+
+export const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;

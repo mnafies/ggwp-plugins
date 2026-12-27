@@ -50,6 +50,26 @@ test('loaders fill defaults and reject bad files', () => {
 test('unknown command is a usage error', () => {
   assert.equal(ggwp(tmpProject(), 'nope').code, 2);
 });
+test('inherited object keys are not commands', () => {
+  const dir = tmpProject();
+  for (const name of ['toString', '__proto__', 'constructor']) {
+    const r = ggwp(dir, name);
+    assert.equal(r.code, 2, name);
+    assert.match(r.stderr, /^usage: ggwp/);
+  }
+});
+test('limits must be an object when defined', () => {
+  const dir = tmpProject();
+  for (const limits of [5, 'x', [], null]) {
+    writeAgents(dir, { limits });
+    assert.throws(() => loadAgents(dir), (e) => e instanceof ConfigError && /limits must be an object/.test(e.message));
+  }
+});
+test('openDb ignores the state files even without init', () => {
+  const dir = tmpProject();
+  openDb(dir).close();
+  assert.equal(git(dir, 'status', '--porcelain', '-uall'), '?? .ggwp/.gitignore');
+});
 test('tx commits, and rolls back on throw', () => {
   const db = openDb(tmpProject());
   const put = (k) => db.prepare('INSERT INTO meta VALUES(?, ?)').run(k, 'v');

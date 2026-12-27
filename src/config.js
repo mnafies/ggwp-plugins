@@ -31,6 +31,7 @@ export function loadAgents(projectDir) {
     if (typeof entry.model !== 'string' || !entry.model) fail(`${role}: model is required`);
   }
 
+  if (raw.limits !== undefined && !isObject(raw.limits)) fail('limits must be an object');
   const limits = { ...LIMITS, ...raw.limits };
   for (const key of Object.keys(LIMITS)) {
     if (!Number.isInteger(limits[key]) || limits[key] < 1) fail(`limits.${key} must be a positive integer`);

@@ -1,6 +1,8 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+
+const IGNORED = 'state.db*\nlogs/\nworktrees/\ntmp/\n';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS requirements(id TEXT PRIMARY KEY, doc TEXT, title TEXT NOT NULL,
@@ -21,6 +23,8 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 export function openDb(projectDir) {
   const stateDir = join(projectDir, '.ggwp');
   mkdirSync(stateDir, { recursive: true });
+  const ignore = join(stateDir, '.gitignore');
+  if (!existsSync(ignore)) writeFileSync(ignore, IGNORED);
   const db = new DatabaseSync(join(stateDir, 'state.db'));
   // busy_timeout first, so switching to WAL also waits for other processes.
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;');
