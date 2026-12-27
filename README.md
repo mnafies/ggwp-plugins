@@ -1,0 +1,90 @@
+# ggwp
+
+ggwp is a Claude Code plugin that turns an approved design doc into tracked tasks and runs Claude workers on them in parallel git worktrees.
+A program, not a model, owns task status: a task is done only after ggwp itself has run the project's checks, a read-only reviewer has found nothing critical, and the change is merged.
+Anything stuck, found along the way or risky is listed under "needs you" until the owner decides.
+
+## Requirements
+
+- Node >= 26
+- git
+- Claude Code, logged in
+
+No npm dependencies and no build step.
+
+## Load it
+
+```bash
+cd /path/to/your/project
+claude --plugin-dir /path/to/this/repo
+```
+
+## Commands
+
+`/ggwp:setup` → `/ggwp:initiate` → `/ggwp:idea` → `/ggwp:breakdown` → `/ggwp:run`
+
+| Command | What it does |
+|---|---|
+| `/ggwp:setup` | Models per role, limits, risk paths |
+| `/ggwp:initiate` | Install, build, lint and test commands; green starting point |
+| `/ggwp:idea` | Questions, then a design doc with requirement ids that you approve |
+| `/ggwp:breakdown` | Tasks with dependencies, imported and validated |
+| `/ggwp:run` | Starts the scheduler in the background |
+| `/ggwp:status` | Needs you, columns, coverage (any time) |
+| `/ggwp:decide` | Redirect, drop, waive, keep, approve a risk (any time) |
+| `/ggwp:fix` | One small task without a design doc |
+
+`ggwp board` serves a read-only page on `http://127.0.0.1:4477`.
+
+## Where state lives
+
+Everything is in the project's `.ggwp/` directory.
+
+| Path | Content | Committed |
+|---|---|---|
+| `agents.json` | model per role, limits, risk paths | yes |
+| `project.json` | base branch and check commands | yes |
+| `.gitignore` | ignores the rows below | yes |
+| `state.db*` | requirements, tasks, history | no |
+| `logs/` | check logs and review diffs; may contain code | no |
+| `worktrees/` | one worktree per open task, on branch `ggwp/<task id>` | no |
+| `tmp/` | import files | no |
+
+Design docs are committed under `docs/ggwp/`.
+
+## Safety rules
+
+- ggwp never pushes, and workers are denied `git push`.
+- A change reaches your base branch by fast-forward only, and only when your checkout is clean and on that branch. Otherwise the merge is deferred, not failed.
+- The merged commit is the one whose checks passed.
+- Workers run without your personal Claude settings, plugins, hooks or MCP servers. The project's own `.claude` settings still apply.
+- The reviewer is read-only: it has no edit tools and no shell.
+- Workers are refused every `ggwp` command except `ggwp check`. Approvals, drops and waivers come from your session.
+- Changes to `risk_paths` wait for your approval.
+
+## While it runs
+
+Do not edit the checkout or switch branches: its files move forward each time a task is done.
+A task's worktree is reset to what is committed before checks and merges, so do not keep your own edits there.
+`ggwp run` refuses to start with uncommitted or untracked files, or on the wrong branch.
+
+## Limits
+
+- Claude is the only supported agent.
+- No push, pull request or deploy.
+- Not an OS sandbox: your check commands run with your permissions and network access.
+- Worktrees do not isolate databases, ports or credentials.
+- Task `paths` only steer parallel scheduling; changes outside them are not rejected.
+- The review verdict is a model's judgment. The hard gates are the checks and your approval.
+- Parallel workers share one quota.
+- One scheduler per project.
+
+## Verified surfaces
+
+Filled in after the end-to-end run.
+
+## Development
+
+```bash
+npm test
+```
