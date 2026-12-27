@@ -3,8 +3,12 @@
 // text when `is_error` is true).
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { delimiter, resolve as resolvePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadAgents, loadProject } from './config.js';
 import { killGroup, track, untrack } from './procs.js';
+
+const BIN_DIR = fileURLToPath(new URL('../bin', import.meta.url));
 
 const object = (properties) =>
   ({ type: 'object', properties, required: Object.keys(properties) });
@@ -25,7 +29,8 @@ const REVIEW = object({
 });
 
 const WRITE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write',
-  'Bash(git add *)', 'Bash(git commit *)', 'Bash(git status*)', 'Bash(git diff*)', 'Bash(git log*)'];
+  'Bash(git add *)', 'Bash(git commit *)', 'Bash(git status*)', 'Bash(git diff*)', 'Bash(git log*)',
+  'Bash(ggwp check)'];
 const READ_TOOLS = ['Read', 'Glob', 'Grep'];
 // What the reviewer is denied on top: --tools already leaves these out, this is the second lock.
 const CHANGE_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'Bash'];
@@ -106,7 +111,14 @@ function launch(role, { task, cwd, projectDir, prompt, addDirs }) {
   // detached: the worker leads its own process group, so a timeout can kill its children too.
   const child = spawn(process.env.GGWP_CLAUDE_BIN || 'claude', args, {
     cwd,
-    env: { ...process.env, GGWP_WORKER: '1', GGWP_ROLE: role, GGWP_TASK: String(task.id) },
+    env: {
+      ...process.env,
+      GGWP_WORKER: '1',
+      GGWP_ROLE: role,
+      GGWP_TASK: String(task.id),
+      GGWP_PROJECT_DIR: resolvePath(projectDir),
+      PATH: [BIN_DIR, process.env.PATH].filter(Boolean).join(delimiter),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });

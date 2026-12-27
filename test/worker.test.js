@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { killAll, killGroup } from '../src/procs.js';
 import { startWorker, workerArgs } from '../src/worker.js';
 import { git, stubPlan, tmpProject, writeAgents } from './helpers.js';
@@ -68,7 +69,7 @@ test('every role is denied push and the cluster CLI', () => {
 test('allowed tools cover each non-empty project command, for developer and test-writer only', () => {
   const project = { base_branch: 'main', install: 'npm ci', build: '', lint: '  ', test: 'npm test' };
   const base = 'Read Glob Grep Edit Write Bash(git add *) Bash(git commit *) Bash(git status*) '
-    + 'Bash(git diff*) Bash(git log*)';
+    + 'Bash(git diff*) Bash(git log*) Bash(ggwp check)';
   for (const role of ['developer', 'test-writer']) {
     assert.equal(value(argsFor(role, project), '--allowedTools'),
       `${base} Bash(npm ci *) Bash(npm ci) Bash(npm test *) Bash(npm test)`);
@@ -81,6 +82,7 @@ test('reviewer can only read', () => {
   assert.equal(value(a, '--permission-mode'), 'manual');
   assert.equal(value(a, '--permission-prompts'), 'none');
   assert.equal(value(a, '--allowedTools'), 'Read Glob Grep');
+  assert.doesNotMatch(value(a, '--allowedTools'), /ggwp check/);
   for (const tool of ['Edit', 'Write', 'NotebookEdit', 'Bash']) {
     assert.ok(value(a, '--disallowedTools').split(' ').includes(tool), tool);
   }
@@ -116,9 +118,9 @@ test('the worker gets its model, role prompt, directory and env', async () => {
   const dir = tmpProject();
   const cwd = tmpProject();
   fakeBin(dir, `#!/usr/bin/env node
-const { GGWP_WORKER, GGWP_ROLE, GGWP_TASK } = process.env;
+const { GGWP_WORKER, GGWP_ROLE, GGWP_TASK, GGWP_PROJECT_DIR, PATH } = process.env;
 require('node:fs').writeFileSync('seen.json', JSON.stringify(
-  { args: process.argv.slice(2), env: [GGWP_WORKER, GGWP_ROLE, GGWP_TASK], pid: process.pid }));
+  { args: process.argv.slice(2), env: [GGWP_WORKER, GGWP_ROLE, GGWP_TASK], projectDir: GGWP_PROJECT_DIR, path: PATH, pid: process.pid }));
 console.log(JSON.stringify({ is_error: false, structured_output: ${JSON.stringify(REPORT)} }));
 `);
   const { pid, done } = start(dir, 'test-writer', cwd);
@@ -126,6 +128,8 @@ console.log(JSON.stringify({ is_error: false, structured_output: ${JSON.stringif
   const seen = JSON.parse(readFileSync(join(cwd, 'seen.json'), 'utf8'));
   assert.equal(seen.pid, pid);
   assert.deepEqual(seen.env, ['1', 'test-writer', 'T-01']);
+  assert.equal(seen.projectDir, dir);
+  assert.equal(seen.path.split(delimiter)[0], fileURLToPath(new URL('../bin', import.meta.url)));
   assert.equal(value(seen.args, '--model'), 'sonnet');
   const prompt = value(seen.args, '--append-system-prompt');
   assert.match(prompt, /test_files/);

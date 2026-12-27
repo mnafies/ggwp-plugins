@@ -50,8 +50,7 @@ function required(name, values, option) {
   return values[option];
 }
 
-// args: number of positionals; owner: refused when called from a worker;
-// creates: may run where there is no project yet.
+// args: number of positionals; creates: runs without the state database.
 const commands = {
   init: {
     creates: true,
@@ -67,7 +66,6 @@ const commands = {
   },
   'doc approve': {
     args: 1,
-    owner: true,
     run: (dir, [path]) => withDb(dir, (db) => approveDoc(db, path, dir)),
   },
   import: {
@@ -89,7 +87,6 @@ const commands = {
   },
   decide: {
     args: 2,
-    owner: true,
     options: { note: text, reason: text },
     run(dir, [id, action], values) {
       if (!Object.hasOwn(decisions, action)) {
@@ -102,11 +99,25 @@ const commands = {
   },
   waive: {
     args: 1,
-    owner: true,
     options: { reason: text },
     run(dir, [id], values) {
       const reason = required('waive', values, 'reason');
       withDb(dir, (db) => waive(db, id, reason));
+    },
+  },
+  check: {
+    creates: true, // a worker's worktree has no state database
+    async run(dir) {
+      const projectDir = process.env.GGWP_PROJECT_DIR || dir;
+      loadProject(projectDir);
+      const { ok, failed, logPath } = await runChecks(projectDir, dir, `check-${process.env.GGWP_TASK || 'manual'}`);
+      if (ok) {
+        console.log('checks passed');
+        return;
+      }
+      const tail = readFileSync(logPath, 'utf8').trimEnd().split('\n').slice(-40).join('\n');
+      console.error(`checks failed: ${failed}\n${tail}`);
+      process.exitCode = 1;
     },
   },
   baseline: {
@@ -131,7 +142,7 @@ const commands = {
 async function main(argv) {
   const name = [argv.slice(0, 2).join(' '), argv[0]].find((key) => Object.hasOwn(commands, key));
   if (name === undefined) throw new UsageError();
-  const { args = 0, options = {}, owner, creates, run } = commands[name];
+  const { args = 0, options = {}, creates, run } = commands[name];
 
   let parsed;
   try {
@@ -141,8 +152,9 @@ async function main(argv) {
   }
   if (parsed.positionals.length !== args) throw new UsageError(`${name}: expected ${args} argument(s)`);
 
-  if (owner && process.env.GGWP_WORKER === '1') {
-    console.error(`${name}: only the owner can do this, not a worker`);
+  // Task state and owner decisions are out of a worker's reach.
+  if (process.env.GGWP_WORKER === '1' && name !== 'check') {
+    console.error(`${name}: workers may only run "ggwp check", the rest is for the owner`);
     process.exitCode = 3;
     return;
   }

@@ -12,7 +12,11 @@ You run unattended. Nobody can answer questions.
 - Never push. Never run commands against a cluster, server or other remote system.
 - Read the code around your change first and follow the project's existing patterns.
 - Make the smallest change that fully meets the acceptance text. Do not add features nobody asked for.
-- Write tests for the feature and run the project's commands until they pass.
+- Write tests for the feature.
+- Run `ggwp check` to run the project's checks: install, build, lint and tests, exactly as the harness
+  will run them. Do not run the project's raw check commands with shell operators (`&&`, `;`, `|`):
+  they are denied.
+- Run `ggwp check` before finishing and fix what fails.
 - Never weaken, skip or delete an existing test to get a pass.
 - Commit your work. Use plain commit messages with no attribution lines of any kind.
   Uncommitted work is lost.

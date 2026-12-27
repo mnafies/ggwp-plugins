@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -257,4 +257,52 @@ test('baseline records an event on a passing project', () => {
   assert.equal(events[0].detail, null);
   assert.ok(existsSync(events[0].log_path));
   db.close();
+});
+
+test('check runs the commands of GGWP_PROJECT_DIR in the current directory, without a database', () => {
+  const p = tmpProject();
+  setCommands(p, { install: '', build: '', lint: '', test: 'test -f marker.txt' });
+  const cwd = join(p, 'sub');
+  mkdirSync(cwd);
+  const env = { GGWP_WORKER: '1', GGWP_PROJECT_DIR: p };
+
+  const failed = ggwp(cwd, 'check', { env });
+  assert.equal(failed.code, 1);
+  assert.equal(failed.stdout, '');
+  assert.match(failed.stderr, /^checks failed: test\n== test: test -f marker\.txt\n== test failed: exit 1\n/);
+
+  writeFileSync(join(cwd, 'marker.txt'), '');
+  const passed = ggwp(cwd, 'check', { env });
+  assert.deepEqual([passed.code, passed.stdout, passed.stderr], [0, 'checks passed\n', '']);
+  assert.ok(!existsSync(join(cwd, '.ggwp')));
+  assert.ok(!existsSync(join(p, '.ggwp/state.db')));
+});
+
+test('check prints only the last 40 lines of the log', () => {
+  const p = tmpProject();
+  setCommands(p, { install: '', build: '', lint: '', test: 'seq 100; false' });
+  const lines = ggwp(p, 'check', { env: { GGWP_PROJECT_DIR: '' } }).stderr.trimEnd().split('\n');
+  assert.equal(lines.length, 41);
+  assert.equal(lines[1], '62');
+  assert.equal(lines.at(-1), '== test failed: exit 1');
+});
+
+test('check needs a project.json', () => {
+  const p = tmpProject();
+  rmSync(join(p, '.ggwp/project.json'));
+  const r = ggwp(p, 'check', { env: { GGWP_PROJECT_DIR: p } });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /project\.json/);
+});
+
+test('a worker may only run check', () => {
+  const { dir, db } = ready();
+  db.close();
+  const env = { GGWP_WORKER: '1', GGWP_PROJECT_DIR: dir };
+  for (const args of [['status'], ['import', 'x'], ['fix', '--title', 't'], ['init'], ['config', 'check'], ['baseline']]) {
+    const r = ggwp(dir, ...args, { env });
+    assert.equal(r.code, 3, args.join(' '));
+    assert.match(r.stderr, /workers may only run "ggwp check"/);
+  }
+  assert.equal(ggwp(dir, 'check', { env }).code, 0);
 });

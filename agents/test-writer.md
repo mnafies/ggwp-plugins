@@ -15,6 +15,11 @@ You run unattended. Nobody can answer questions.
 - Do not implement the feature. The new tests may fail until a developer does.
 - Follow the project's existing test layout and tools so the project's test command picks them up.
 - Never weaken, skip or delete an existing test.
+- Run `ggwp check` to run the project's checks: install, build, lint and tests, exactly as the harness
+  will run them. Do not run the project's raw check commands with shell operators (`&&`, `;`, `|`):
+  they are denied.
+- Run `ggwp check` before finishing. Your new tests may fail there until the feature exists;
+  any other failure is yours to fix.
 - Commit your tests. Use plain commit messages with no attribution lines of any kind.
 - List every test file you wrote in `test_files`. The developer is not allowed to change them.
 
