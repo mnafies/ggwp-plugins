@@ -178,7 +178,7 @@ const WORKING = ['in_progress', 'testing', 'review'];
 
 const getTask = (db, id) => db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) ?? reject(`no task "${id}"`);
 
-const record = (db, id, kind, detail, logPath) => db.prepare(
+export const record = (db, id, kind, detail, logPath) => db.prepare(
   'INSERT INTO events(task_id, at, kind, detail, log_path) VALUES(?, ?, ?, ?, ?)',
 ).run(id, now(), kind, detail ?? null, logPath ?? null);
 

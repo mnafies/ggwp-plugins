@@ -3,8 +3,9 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ConfigError, loadAgents, loadProject } from './config.js';
 import { openDb } from './db.js';
+import { runChecks } from './gate.js';
 import {
-  TaskError, addFix, approveDoc, approveRisk, drop, importPlan, keep, redirect, status, waive,
+  TaskError, addFix, approveDoc, approveRisk, drop, importPlan, keep, record, redirect, status, waive,
 } from './tasks.js';
 
 class UsageError extends Error {}
@@ -106,6 +107,16 @@ const commands = {
     run(dir, [id], values) {
       const reason = required('waive', values, 'reason');
       withDb(dir, (db) => waive(db, id, reason));
+    },
+  },
+  baseline: {
+    run(dir) {
+      const { ok, failed, logPath } = runChecks(dir, dir, 'baseline');
+      withDb(dir, (db) => record(db, null, 'baseline', failed, logPath));
+      if (!ok) {
+        console.error(`baseline failed: ${failed} (log: ${logPath})`);
+        process.exitCode = 1;
+      }
     },
   },
   status: {

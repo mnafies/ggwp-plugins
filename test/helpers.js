@@ -76,8 +76,8 @@ export function writeDoc(dir, path) {
 }
 
 /** Initialised project with an approved doc and a clean checkout. */
-export function ready() {
-  const dir = tmpProject();
+export function ready(options) {
+  const dir = tmpProject(options);
   must(ggwp(dir, 'init'));
   writeDoc(dir, DOC);
   must(ggwp(dir, 'doc', 'approve', DOC));
