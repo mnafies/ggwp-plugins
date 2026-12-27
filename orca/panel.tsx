@@ -20,7 +20,7 @@ type View =
   | { kind: 'none' }
   | { kind: 'error'; project: string; message: string }
   | {
-      kind: 'ok'; project: string; branch: string | null; complete: boolean; scheduler_running: boolean
+      kind: 'ok'; elsewhere?: boolean; project: string; branch: string | null; complete: boolean; scheduler_running: boolean
       progress: { percent: number; done: number; total: number; eta_ms: number | null; eta_basis: number }
       coverage: { total: number; with_task: number; proven: number }
       workers: { running: number; limit: number }; working: Working[]; dropped: number
@@ -107,6 +107,7 @@ function Summary({ v }: { v: Ok }) {
         Requirement terbukti {v.coverage.proven}/{v.coverage.total} · agent {v.workers.running}/{v.workers.limit}
         {v.branch ? ` · ${v.branch}` : ''}
       </Text>
+      {v.elsewhere && <Text size="xs" muted>Berjalan di workspace lain; yang sedang terbuka tidak memakai ggwp.</Text>}
     </Stack>
   )
 }

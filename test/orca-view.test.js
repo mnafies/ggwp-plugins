@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { currentCheck, pickWorkspace, readView } from '../orca/view.js';
 import { elapsed, parseTable, workerProcesses } from '../orca/processes.js';
+import { openDb } from '../src/db.js';
 import { block } from '../src/tasks.js';
 import { R, T, importFile, ready } from './helpers.js';
 
@@ -22,6 +23,13 @@ test('the focused checkout wins, else the sibling with the newest state', () => 
   const pick = (id, list = [empty, old, recent, other]) => pickWorkspace(list, id)?.id;
   assert.deepEqual(['old', 'empty', 'gone'].map((id) => pick(id)), ['old', 'recent', undefined]);
   assert.equal(pick('empty', [empty, other]), undefined);
+  // Something that runs elsewhere is shown when the open project has no ggwp.
+  const { path } = other;
+  const db = openDb(path);
+  db.prepare("INSERT OR REPLACE INTO meta VALUES('scheduler_pid', ?)").run(String(process.pid));
+  assert.deepEqual([pick('empty', [empty, other]), pick('gone', [other]), pick('old')], ['other', 'other', 'old']);
+  db.prepare('DELETE FROM meta').run();
+  db.close();
   // A path on another machine means nothing here.
   assert.equal(pick('recent', [{ ...recent, hostId: 'ssh:x' }]), undefined);
   rmSync(empty.path, { recursive: true });

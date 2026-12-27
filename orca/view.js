@@ -11,16 +11,32 @@ const stateOf = (path) => join(path, '.ggwp/state.db');
 const changed = (path) => Math.max(...[stateOf(path), `${stateOf(path)}-wal`]
   .map((file) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0));
 
-/** ggwp runs in one checkout of a project: the focused one if it has state, else the sibling used last. */
+function isRunning({ path }) {
+  try {
+    const db = openDb(path);
+    try {
+      return schedulerPid(db) !== null;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ggwp runs in one checkout of a project: the focused one if it has state, else the sibling used last.
+ * A project without ggwp has nothing to show, so then whatever runs elsewhere is shown.
+ */
 export function pickWorkspace(workspaces, focusedId) {
-  const focused = workspaces.find((w) => w.id === focusedId);
-  if (!focused) return null;
   const local = (w) => w.hostId === null || w.hostId === 'local';
   const hasState = (w) => local(w) && existsSync(stateOf(w.path));
-  if (hasState(focused)) return focused;
-  if (!focused.projectId) return null;
-  return workspaces.filter((w) => w.projectId === focused.projectId && hasState(w))
-    .sort((a, b) => changed(b.path) - changed(a.path))[0] ?? null;
+  const newest = (list) => list.sort((a, b) => changed(b.path) - changed(a.path))[0];
+  const focused = workspaces.find((w) => w.id === focusedId);
+  if (focused && hasState(focused)) return focused;
+  const candidates = workspaces.filter(hasState);
+  return newest(candidates.filter((w) => focused?.projectId && w.projectId === focused.projectId))
+    ?? newest(candidates.filter(isRunning)) ?? null;
 }
 
 const short = ({ id, title, status, attempts, needs_you, reason }) => ({

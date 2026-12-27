@@ -7,7 +7,7 @@ const LOCATE_EVERY = 10;
 function statusBar(view) {
   if (view.kind !== 'ok' || !view.progress.total) return { visible: false };
   const waiting = view.needs_you.length;
-  const parts = [`ggwp ${view.progress.percent.toLocaleString('id-ID')}%`];
+  const parts = [`${view.elsewhere ? view.project : 'ggwp'} ${view.progress.percent.toLocaleString('id-ID')}%`];
   if (view.workers.running) parts.push(`${view.workers.running} jalan`);
   if (waiting) parts.push(`${waiting} butuh kamu`);
   return {
@@ -24,6 +24,7 @@ let stopped;
 export default function activate(orca) {
   stopped = false;
   let workspace = null;
+  let elsewhere = false; // shown because it runs, not because it is open
   let view = { kind: 'none' };
   let shown;
   let bar;
@@ -33,7 +34,8 @@ export default function activate(orca) {
   async function locate() {
     const context = await orca.host.call('workspace.readContext', {});
     const { workspaces } = await orca.host.call('workspace.list', {});
-    workspace = context?.workspaceId ? pickWorkspace(workspaces, context.workspaceId) : null;
+    workspace = pickWorkspace(workspaces, context?.workspaceId);
+    elsewhere = workspace !== null && !workspaces.some((w) => w.id === context?.workspaceId && w.projectId === workspace.projectId);
   }
 
   const notify = (title, body) => orca.host.call('notifications.show', { title, body: body.slice(0, 300) })
@@ -51,7 +53,7 @@ export default function activate(orca) {
   }
 
   async function refresh() {
-    view = readView(workspace);
+    view = { ...readView(workspace), elsewhere };
     tell();
     const body = JSON.stringify(view);
     if (body !== shown) orca.panels.post('view', view);
@@ -73,7 +75,7 @@ export default function activate(orca) {
 
   orca.panels.handle('view', async () => {
     await locate();
-    view = readView(workspace);
+    view = { ...readView(workspace), elsewhere };
     return view;
   });
   orca.events.on('workspace.changed', async () => {
