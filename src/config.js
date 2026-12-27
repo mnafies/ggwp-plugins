@@ -33,8 +33,11 @@ export function loadAgents(projectDir) {
 
   if (raw.limits !== undefined && !isObject(raw.limits)) fail('limits must be an object');
   const limits = { ...LIMITS, ...raw.limits };
-  for (const key of Object.keys(LIMITS)) {
+  for (const key of ['parallel', 'retries']) {
     if (!Number.isInteger(limits[key]) || limits[key] < 1) fail(`limits.${key} must be a positive integer`);
+  }
+  if (!Number.isFinite(limits.timeout_minutes) || limits.timeout_minutes <= 0) {
+    fail('limits.timeout_minutes must be a number above 0');
   }
 
   const risk_paths = raw.risk_paths ?? [];

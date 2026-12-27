@@ -110,8 +110,8 @@ const commands = {
     },
   },
   baseline: {
-    run(dir) {
-      const { ok, failed, logPath } = runChecks(dir, dir, 'baseline');
+    async run(dir) {
+      const { ok, failed, logPath } = await runChecks(dir, dir, 'baseline');
       withDb(dir, (db) => record(db, null, 'baseline', failed, logPath));
       if (!ok) {
         console.error(`baseline failed: ${failed} (log: ${logPath})`);
@@ -128,7 +128,7 @@ const commands = {
   },
 };
 
-function main(argv) {
+async function main(argv) {
   const name = [argv.slice(0, 2).join(' '), argv[0]].find((key) => Object.hasOwn(commands, key));
   if (name === undefined) throw new UsageError();
   const { args = 0, options = {}, owner, creates, run } = commands[name];
@@ -150,11 +150,11 @@ function main(argv) {
   if (!creates && !existsSync(join(process.cwd(), '.ggwp/state.db'))) {
     throw new TaskError('no ggwp project here: run "ggwp init" first');
   }
-  run(process.cwd(), parsed.positionals, parsed.values);
+  await run(process.cwd(), parsed.positionals, parsed.values);
 }
 
 try {
-  main(process.argv.slice(2));
+  await main(process.argv.slice(2));
 } catch (err) {
   if (err instanceof UsageError) {
     if (err.message) console.error(err.message);

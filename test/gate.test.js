@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   attributionHits, changedFiles, globMatch, runChecks, touchesProtected, touchesRisk,
 } from '../src/gate.js';
-import { ggwp, git, ready, tmpProject } from './helpers.js';
+import { ggwp, git, ready, tmpProject, writeAgents } from './helpers.js';
 
 const setCommands = (dir, commands) =>
   writeFileSync(join(dir, '.ggwp/project.json'), JSON.stringify(commands));
@@ -22,36 +23,36 @@ function branched() {
   return dir;
 }
 
-test('gate never passes without a test command', () => {
+test('gate never passes without a test command', async () => {
   const p = tmpProject({ tests: 'none' });
-  const r = runChecks(p, p, 'T-01');
+  const r = await runChecks(p, p, 'T-01');
   assert.equal(r.ok, false);
   assert.equal(r.failed, 'no test command');
 
   setCommands(p, { install: 'true', test: ' \n ' });
-  assert.equal(runChecks(p, p, 'T-01').failed, 'no test command');
+  assert.equal((await runChecks(p, p, 'T-01')).failed, 'no test command');
 
   rmSync(join(p, '.ggwp/project.json'));
-  const missing = runChecks(p, p, 'T-01');
+  const missing = await runChecks(p, p, 'T-01');
   assert.equal(missing.ok, false);
   assert.equal(missing.failed, 'no test command');
 });
 
-test('gate fails on non-zero exit and keeps the log', () => {
+test('gate fails on non-zero exit and keeps the log', async () => {
   const p = tmpProject({ tests: 'fail' });
-  const r = runChecks(p, p, 'T-01');
+  const r = await runChecks(p, p, 'T-01');
   assert.equal(r.ok, false);
   assert.equal(r.failed, 'test');
   assert.ok(existsSync(r.logPath));
 });
 
-test('gate runs the commands in order in cwd and stops at the first failure', () => {
+test('gate runs the commands in order in cwd and stops at the first failure', async () => {
   const p = tmpProject();
   const cwd = tmpProject();
   setCommands(p, {
     install: 'echo install; pwd -P', build: 'echo build >&2', lint: 'echo lint; exit 7', test: 'echo tested',
   });
-  const r = runChecks(p, cwd, 'T-01');
+  const r = await runChecks(p, cwd, 'T-01');
   assert.equal(r.failed, 'lint');
   const log = readFileSync(r.logPath, 'utf8');
   assert.match(log, /install\n.*\n[\s\S]*build\n[\s\S]*lint\n/);
@@ -59,19 +60,50 @@ test('gate runs the commands in order in cwd and stops at the first failure', ()
   assert.doesNotMatch(log, /tested/);
 });
 
-test('gate passes when every command passes', () => {
+test('gate passes when every command passes', async () => {
   const p = tmpProject();
-  const r = runChecks(p, p, 'T-01');
+  const r = await runChecks(p, p, 'T-01');
   assert.equal(r.ok, true);
   assert.equal(r.failed, null);
   assert.ok(existsSync(r.logPath));
 });
 
-test('log label cannot escape the log directory', () => {
+test('log label cannot escape the log directory', async () => {
   const p = tmpProject();
-  const r = runChecks(p, p, '../../a b/c');
+  const r = await runChecks(p, p, '../../a b/c');
   assert.equal(dirname(r.logPath), join(p, '.ggwp/logs'));
   assert.match(basename(r.logPath), /^[\w.-]+\.log$/);
+});
+
+test('gate kills a command and its children after the timeout', async () => {
+  const p = tmpProject();
+  writeAgents(p, { limits: { timeout_minutes: 0.005 } });
+  setCommands(p, { test: 'sleep 5' });
+  const started = Date.now();
+  const r = await runChecks(p, p, 'T-01');
+  assert.ok(Date.now() - started < 3000);
+  assert.deepEqual([r.ok, r.failed, r.infra], [false, 'timeout: test', false]);
+
+  setCommands(p, { test: '(sleep 1; touch survived) & wait' });
+  await runChecks(p, p, 'T-01');
+  await sleep(1500);
+  assert.ok(!existsSync(join(p, 'survived')));
+});
+
+test('gate reports a command that cannot be spawned as infrastructure failure', async () => {
+  const p = tmpProject();
+  const r = await runChecks(p, join(p, 'does-not-exist'), 'T-01');
+  assert.deepEqual([r.ok, r.failed, r.infra], [false, 'infrastructure: test', true]);
+});
+
+test('gate does not block the event loop', async () => {
+  const p = tmpProject();
+  setCommands(p, { test: 'sleep 0.3' });
+  const order = [];
+  const checks = runChecks(p, p, 'T-01').then(() => order.push('checks'));
+  setTimeout(() => order.push('timer'), 50);
+  await checks;
+  assert.deepEqual(order, ['timer', 'checks']);
 });
 
 test('changedFiles lists what the branch changed since it left base', () => {

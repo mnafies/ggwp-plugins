@@ -1,12 +1,12 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadProject } from './config.js';
+import { loadAgents, loadProject } from './config.js';
 
 const STEPS = ['install', 'build', 'lint', 'test'];
 const ATTRIBUTION = /co-authored-by:.*(claude|anthropic)|generated with|🤖/i;
 
-export function runChecks(projectDir, cwd, label) {
+export async function runChecks(projectDir, cwd, label) {
   // A missing project.json is "no test command"; an unreadable one is still a config error.
   const commands = existsSync(join(projectDir, '.ggwp/project.json')) ? loadProject(projectDir) : {};
   const logs = join(projectDir, '.ggwp/logs');
@@ -16,24 +16,54 @@ export function runChecks(projectDir, cwd, label) {
 
   if (!commands.test?.trim()) {
     appendFileSync(logPath, 'no test command\n');
-    return { ok: false, failed: 'no test command', logPath };
+    return { ok: false, failed: 'no test command', logPath, infra: false };
   }
+
+  const timeout = loadAgents(projectDir).limits.timeout_minutes * 60_000;
 
   // The commands write to the file directly: output stays interleaved and unbounded.
   const log = openSync(logPath, 'a');
   try {
     for (const step of STEPS.filter((s) => commands[s].trim())) {
       writeSync(log, `== ${step}: ${commands[step]}\n`);
-      const r = spawnSync('sh', ['-c', commands[step]], { cwd, stdio: ['ignore', log, log] });
-      if (r.status !== 0) {
-        writeSync(log, `== ${step} failed: ${r.error?.message ?? r.signal ?? `exit ${r.status}`}\n`);
-        return { ok: false, failed: step, logPath };
+      const { kind, reason } = await runCommand(commands[step], cwd, log, timeout);
+      if (reason) {
+        writeSync(log, `== ${step} failed: ${reason}\n`);
+        const failed = kind ? `${kind}: ${step}` : step;
+        return { ok: false, failed, logPath, infra: kind === 'infrastructure' };
       }
     }
-    return { ok: true, failed: null, logPath };
+    return { ok: true, failed: null, logPath, infra: false };
   } finally {
     closeSync(log);
   }
+}
+
+/** Resolves to {} on exit 0, else {reason} plus a kind for anything but a plain failure. */
+function runCommand(command, cwd, log, timeout) {
+  return new Promise((resolve) => {
+    // detached: the shell leads its own process group, so a timeout can kill its children too.
+    const child = spawn('sh', ['-c', command], { cwd, stdio: ['ignore', log, log], detached: true });
+    let timedOut = false;
+    // Node fires a delay above 2^31-1 ms immediately.
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch (err) {
+        if (err.code !== 'ESRCH') throw err; // the group is already gone
+      }
+    }, Math.min(timeout, 2 ** 31 - 1));
+    const done = (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    };
+    child.on('error', (err) => done({ kind: 'infrastructure', reason: err.message }));
+    child.on('exit', (code, signal) => {
+      if (timedOut) done({ kind: 'timeout', reason: 'timeout' });
+      else done(code === 0 ? {} : { reason: signal ?? `exit ${code}` });
+    });
+  });
 }
 
 /** NUL-separated output of a git command over base..HEAD or base...HEAD. */
