@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stands in for `claude -p` in tests: plays the next entry of GGWP_STUB_PLAN for this role and task.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -51,6 +51,13 @@ async function main(planPath) {
       '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
       'commit', '-q', '-m', entry.message ?? `stub ${key}`,
     ]);
+  }
+  // A child that outlives the stub and keeps its output pipes open.
+  if (entry.spawn_background_ms) {
+    const child = spawn(process.execPath, ['-e', `setTimeout(() => {}, ${Number(entry.spawn_background_ms)})`],
+      { stdio: 'inherit' });
+    writeFileSync('background.pid', String(child.pid));
+    child.unref();
   }
   if (entry.sleep_ms) await sleep(entry.sleep_ms);
   process.stdout.write(entry.raw ?? JSON.stringify({ is_error: !!entry.is_error, structured_output: entry.result }));

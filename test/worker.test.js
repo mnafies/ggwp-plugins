@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { killAll } from '../src/procs.js';
+import { killAll, killGroup } from '../src/procs.js';
 import { startWorker, workerArgs } from '../src/worker.js';
 import { git, stubPlan, tmpProject, writeAgents } from './helpers.js';
 
@@ -17,7 +18,6 @@ const FINDINGS = [{ severity: 'note', file: 'a.js', summary: 's' }];
 const value = (args, flag) => args[args.indexOf(flag) + 1];
 const argsFor = (role, project = { test: 'npm test' }) =>
   workerArgs(role, { model: 'opus', prompt: 'p', systemPrompt: 's', project });
-const allowed = (role) => value(argsFor(role), '--allowedTools');
 
 afterEach(() => {
   delete process.env.GGWP_CLAUDE_BIN;
@@ -48,7 +48,8 @@ test('developer args are clean-run and deny push', () => {
   assert.deepEqual(a.slice(0, 2), ['-p', 'p']);
   assert.deepEqual(a.filter((x) => x.startsWith('-')), [
     '-p', '--model', '--output-format', '--json-schema', '--setting-sources', '--strict-mcp-config',
-    '--permission-mode', '--permission-prompts', '--append-system-prompt', '--allowedTools', '--disallowedTools',
+    '--permission-mode', '--permission-prompts', '--append-system-prompt', '--tools', '--allowedTools',
+    '--disallowedTools',
   ]);
   assert.equal(value(a, '--setting-sources'), 'project');
   assert.equal(value(a, '--permission-mode'), 'acceptEdits');
@@ -56,7 +57,12 @@ test('developer args are clean-run and deny push', () => {
   assert.equal(value(a, '--model'), 'opus');
   assert.equal(value(a, '--append-system-prompt'), 's');
   assert.match(value(a, '--allowedTools'), /Bash\(npm test\)/);
-  assert.match(value(a, '--disallowedTools'), /Bash\(git push\*\).*Bash\(kubectl\*\)/);
+});
+
+test('every role is denied push and the cluster CLI', () => {
+  for (const role of ['developer', 'test-writer', 'reviewer']) {
+    assert.match(value(argsFor(role), '--disallowedTools'), /Bash\(git push\*\).*Bash\(kubectl\*\)/, role);
+  }
 });
 
 test('allowed tools cover each non-empty project command, for developer and test-writer only', () => {
@@ -69,9 +75,33 @@ test('allowed tools cover each non-empty project command, for developer and test
   }
 });
 
-test('reviewer has no edit tools', () => {
-  assert.equal(allowed('reviewer'), 'Read Glob Grep Bash(git diff*) Bash(git log*)');
-  assert.doesNotMatch(allowed('reviewer'), /Edit|Write/);
+test('reviewer can only read', () => {
+  const a = argsFor('reviewer');
+  assert.equal(value(a, '--tools'), 'Read,Glob,Grep');
+  assert.equal(value(a, '--permission-mode'), 'manual');
+  assert.equal(value(a, '--permission-prompts'), 'none');
+  assert.equal(value(a, '--allowedTools'), 'Read Glob Grep');
+  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'Bash']) {
+    assert.ok(value(a, '--disallowedTools').split(' ').includes(tool), tool);
+  }
+});
+
+test('developer and test-writer get six tools and accept edits', () => {
+  for (const role of ['developer', 'test-writer']) {
+    const a = argsFor(role);
+    assert.equal(value(a, '--tools'), 'Read,Glob,Grep,Edit,Write,Bash');
+    assert.equal(a[a.indexOf('--tools') + 2], '--allowedTools');
+    assert.equal(value(a, '--permission-mode'), 'acceptEdits');
+  }
+});
+
+test('addDirs gives one --add-dir pair each, after --strict-mcp-config', () => {
+  const a = workerArgs('reviewer', {
+    model: 'opus', prompt: 'p', systemPrompt: 's', project: {}, addDirs: ['/a b', '/c'],
+  });
+  const i = a.indexOf('--strict-mcp-config');
+  assert.deepEqual(a.slice(i + 1, i + 6), ['--add-dir', '/a b', '--add-dir', '/c', '--permission-mode']);
+  assert.ok(!argsFor('reviewer').includes('--add-dir'));
 });
 
 test('each role asks for its own schema', () => {
@@ -110,6 +140,28 @@ test('stubbed worker returns its report', async () => {
   assert.deepEqual(result, { kind: 'report', report: REPORT });
   assert.equal(result.report.done[0], 'x');
   assert.equal(git(dir, 'log', '-1', '--format=%s'), 'add a');
+});
+
+test('startWorker passes addDirs to the worker', async () => {
+  const dir = tmpProject();
+  fakeBin(dir, `#!/usr/bin/env node
+require('node:fs').writeFileSync('seen.json', JSON.stringify(process.argv.slice(2)));
+console.log(JSON.stringify({ is_error: false, structured_output: { findings: [] } }));
+`);
+  await startWorker('reviewer', { task, cwd: dir, projectDir: dir, prompt: 'p', addDirs: ['/d'] }).done;
+  assert.equal(value(JSON.parse(readFileSync(join(dir, 'seen.json'), 'utf8')), '--add-dir'), '/d');
+});
+
+test('a background child left by the worker is killed, not waited for', async (t) => {
+  const dir = stubbed([{ spawn_background_ms: 30_000, result: REPORT }]);
+  writeAgents(dir, { limits: { timeout_minutes: 0.25 } });
+  const started = Date.now();
+  const result = await start(dir).done;
+  const child = Number(readFileSync(join(dir, 'background.pid'), 'utf8'));
+  t.after(() => alive(child) && process.kill(child, 'SIGKILL'));
+  assert.deepEqual(result, { kind: 'report', report: REPORT });
+  assert.ok(Date.now() - started < 10_000);
+  await until(() => !alive(child), 2000);
 });
 
 test('stubbed reviewer returns its findings', async () => {
@@ -195,10 +247,17 @@ echo $! > child.pid
 wait
 `;
 
+test('killing a group that only holds an unreaped process does not throw', () => {
+  const child = spawn('true', [], { detached: true });
+  const end = Date.now() + 500;
+  while (Date.now() < end); // blocks the event loop, so the exited child stays unreaped
+  killGroup(child.pid);
+});
+
 test('timeout and killAll end the worker with its children', async (t) => {
   for (const stop of ['timeout', 'killAll']) {
     const dir = tmpProject();
-    if (stop === 'timeout') writeAgents(dir, { limits: { timeout_minutes: 0.02 } });
+    if (stop === 'timeout') writeAgents(dir, { limits: { timeout_minutes: 0.1 } });
     fakeBin(dir, PARENT_OF_SLEEP);
     const { done } = start(dir);
     const pidFile = join(dir, 'child.pid');

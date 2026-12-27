@@ -6,7 +6,8 @@ export function killGroup(pid) {
   try {
     process.kill(-pid, 'SIGKILL');
   } catch (err) {
-    if (err.code !== 'ESRCH') throw err; // the group is already gone
+    // The group is already gone. macOS says EPERM when only unreaped processes are left in it.
+    if (err.code !== 'ESRCH' && err.code !== 'EPERM') throw err;
   }
 }
 

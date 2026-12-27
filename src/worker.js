@@ -26,7 +26,9 @@ const REVIEW = object({
 
 const WRITE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write',
   'Bash(git add *)', 'Bash(git commit *)', 'Bash(git status*)', 'Bash(git diff*)', 'Bash(git log*)'];
-const READ_TOOLS = ['Read', 'Glob', 'Grep', 'Bash(git diff*)', 'Bash(git log*)'];
+const READ_TOOLS = ['Read', 'Glob', 'Grep'];
+// What the reviewer is denied on top: --tools already leaves these out, this is the second lock.
+const CHANGE_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'Bash'];
 const DENIED_TOOLS = ['Bash(git push*)', 'Bash(kubectl*)', 'WebFetch', 'WebSearch'];
 
 function allowedTools(role, project) {
@@ -37,7 +39,8 @@ function allowedTools(role, project) {
 
 const schemaFor = (role) => (role === 'reviewer' ? REVIEW : REPORT);
 
-export function workerArgs(role, { model, prompt, systemPrompt, project }) {
+export function workerArgs(role, { model, prompt, systemPrompt, project, addDirs = [] }) {
+  const readOnly = role === 'reviewer';
   return [
     '-p', prompt,
     '--model', model,
@@ -46,11 +49,15 @@ export function workerArgs(role, { model, prompt, systemPrompt, project }) {
     // Clean run: none of the owner's user settings, plugins, hooks or MCP servers.
     '--setting-sources', 'project',
     '--strict-mcp-config',
-    '--permission-mode', 'acceptEdits',
+    ...addDirs.flatMap((dir) => ['--add-dir', dir]),
+    // acceptEdits also auto-approves rm, mv and sed, so the reviewer must not run with it.
+    '--permission-mode', readOnly ? 'manual' : 'acceptEdits',
     '--permission-prompts', 'none',
     '--append-system-prompt', systemPrompt,
+    // --allowedTools only pre-approves; --tools is what removes the others.
+    '--tools', (readOnly ? READ_TOOLS : ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash']).join(','),
     '--allowedTools', allowedTools(role, project).join(' '),
-    '--disallowedTools', DENIED_TOOLS.join(' '),
+    '--disallowedTools', [...DENIED_TOOLS, ...(readOnly ? CHANGE_TOOLS : [])].join(' '),
   ];
 }
 
@@ -91,10 +98,10 @@ function toResult(role, { code, signal, stdout, stderr }) {
   return role === 'reviewer' ? { kind: 'review', findings: data.findings } : { kind: 'report', report: data };
 }
 
-function launch(role, { task, cwd, projectDir, prompt }) {
+function launch(role, { task, cwd, projectDir, prompt, addDirs }) {
   const agents = loadAgents(projectDir);
   const args = workerArgs(role, {
-    model: agents[role].model, prompt, systemPrompt: rolePrompt(role), project: loadProject(projectDir),
+    model: agents[role].model, prompt, systemPrompt: rolePrompt(role), project: loadProject(projectDir), addDirs,
   });
   // detached: the worker leads its own process group, so a timeout can kill its children too.
   const child = spawn(process.env.GGWP_CLAUDE_BIN || 'claude', args, {
@@ -113,7 +120,7 @@ function launch(role, { task, cwd, projectDir, prompt }) {
     child.stderr?.setEncoding('utf8').on('data', (d) => { stderr += d; });
     // Node fires a delay above 2^31-1 ms immediately.
     const timer = setTimeout(() => {
-      // After an exit only a leftover grandchild can still hold the pipes: keep the worker's result.
+      // After an exit only a child that left the process group can still hold the pipes: keep the result.
       if (child.exitCode === null && child.signalCode === null) {
         timedOut = true;
         killGroup(child.pid);
@@ -127,7 +134,10 @@ function launch(role, { task, cwd, projectDir, prompt }) {
       resolve(result);
     };
     child.on('error', (err) => finish(failure(brief(err.message))));
-    child.on('exit', () => untrack(child.pid));
+    child.on('exit', () => {
+      killGroup(child.pid); // a background child left behind would hold the pipes until the timeout
+      untrack(child.pid);
+    });
     // 'close', not 'exit': the output is only complete once the pipes are.
     child.on('close', (code, signal) =>
       finish(timedOut ? failure('timeout') : toResult(role, { code, signal, stdout, stderr })));
