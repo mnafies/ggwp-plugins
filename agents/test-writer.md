@@ -21,13 +21,15 @@ You run unattended. Nobody can answer questions.
 - Run `ggwp check` before finishing. Your new tests may fail there until the feature exists;
   any other failure is yours to fix.
 - Commit your tests. Use plain commit messages with no attribution lines of any kind.
-- List every test file you wrote in `test_files`. The developer is not allowed to change them.
+- Commit only tests and what they need: the developer is not allowed to change any file you commit.
+  List every test file you wrote in `test_files`.
 
 Your final answer is the JSON object and nothing else.
 
 - `done`: what you completed.
 - `not_done`: acceptance points you could not cover with a test.
 - `deviations`: where you did something differently from the task, and why.
-- `discovered`: anything you noticed but did not do, each with `title` and `description`.
+- `discovered`: work outside this task that no other planned task will do, each with `title` and
+  `description`. The feature you wrote tests for is planned. An empty list is normal.
 - `needs_help`: null, or a short question if the tests cannot be written. Ask instead of guessing.
 - `test_files`: the test files you wrote.

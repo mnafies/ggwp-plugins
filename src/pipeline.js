@@ -1,16 +1,19 @@
-import { existsSync, realpathSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tx } from './db.js';
 import {
   attributionHits, changedFiles, changedSince, isAncestor, logTail, runChecks, touchesProtected, touchesRisk,
 } from './gate.js';
 import {
-  checkoutState, createWorktree, discardUncommitted, fastForward, hasNewCommits, headOf, mergeBaseIn, onTaskBranch,
-  removeWorktree, writeDiff,
+  changedTracked, checkoutState, createWorktree, discardUncommitted, fastForward, hasNewCommits, headOf, mergeBaseIn,
+  onTaskBranch, removeWorktree, writeDiff,
 } from './git.js';
 import { addDiscovered, block, fail, getTask, move, record, requeue, update } from './tasks.js';
 import { startWorker } from './worker.js';
 
 const LEFT_BRANCH = 'worker left the task branch';
+// They configure the gate and the workers, so the owner always approves a change to them.
+const GATE_PATHS = ['.ggwp/**', '**/.claude/**'];
 
 /**
  * Takes one task as far as it can go: done, blocked, or waiting for the owner.
@@ -83,32 +86,43 @@ function failed({ db, id, limits }, detail, logPath) {
   return false;
 }
 
-/** Runs a worker that reports; returns its report, or null when the task was blocked. */
+/** Runs a worker; returns its result, or null when it timed out and the task was blocked. */
+async function runWorker({ db, id, cwd, projectDir }, role, options) {
+  const result = await startWorker(role, { task: { id }, cwd, projectDir, ...options }).done;
+  if (result.kind !== 'error') return result;
+  if (result.message !== 'timeout') throw new Error(result.message);
+  block(db, id, 'worker timed out');
+  return null;
+}
+
+/** Runs a worker that reports; returns false when the task was blocked. */
 async function runWriter(job, role, prompt) {
-  const { db, id, cwd, projectDir } = job;
-  const result = await startWorker(role, { task: { id }, cwd, projectDir, prompt }).done;
-  if (result.kind === 'error') throw new Error(result.message);
+  const { db, id, projectDir } = job;
+  const result = await runWorker(job, role, { prompt });
+  if (!result) return false;
   const { report } = result;
   record(db, id, 'report', JSON.stringify({ role, ...report }));
   for (const item of report.discovered) addDiscovered(db, item);
 
   const problem = report.needs_help?.trim() || (onTaskBranch(projectDir, id) ? null : LEFT_BRANCH);
-  if (!problem) return report;
+  if (!problem) return true;
   block(db, id, problem);
-  return null;
+  return false;
 }
 
 async function writeTests(job) {
   const { db, id, base, cwd } = job;
-  const report = await runWriter(job, 'test-writer', taskPrompt(getTask(db, id)));
-  if (!report) return false;
+  if (!await runWriter(job, 'test-writer', taskPrompt(getTask(db, id)))) return false;
   if (!hasNewCommits(cwd, base)) return failed(job, 'no commit');
 
-  const root = realpathSync(cwd);
-  const files = report.test_files.map((f) => relative(root, resolve(root, f)));
-  update(db, id, { protected_files: JSON.stringify(files) });
-  // The developer's changes to these files are measured from here.
-  record(db, id, 'tests-written', headOf(cwd));
+  // What was committed, not what the worker says it wrote.
+  const files = JSON.stringify(changedFiles(cwd, base));
+  const baseline = headOf(cwd);
+  tx(db, () => {
+    update(db, id, { protected_files: files });
+    // The developer's changes to these files are measured from here.
+    record(db, id, 'tests-written', baseline);
+  });
   return true;
 }
 
@@ -129,6 +143,9 @@ async function passesChecks(job) {
   const result = await runChecks(projectDir, cwd, id);
   if (result.infra) throw new Error(result.failed);
   if (!result.ok) return failed(job, `checks failed: ${result.failed}`, result.logPath);
+  // Then the checks passed on something else than the commit that would land.
+  const changed = changedTracked(cwd);
+  if (changed.length) return failed(job, `checks changed tracked files: ${changed.join(', ')}`, result.logPath);
   record(db, id, 'checks-passed', commit, result.logPath);
   return true;
 }
@@ -156,11 +173,8 @@ async function review(job) {
   const diff = join(logs, `${id}-review-${n}.diff`);
   writeDiff(cwd, base, diff);
 
-  const { done } = startWorker('reviewer', {
-    task: { id }, cwd, projectDir, prompt: reviewerPrompt(getTask(db, id), diff), addDirs: [logs],
-  });
-  const result = await done;
-  if (result.kind === 'error') throw new Error(result.message);
+  const result = await runWorker(job, 'reviewer', { prompt: reviewerPrompt(getTask(db, id), diff), addDirs: [logs] });
+  if (!result) return false;
   const of = (severity) => result.findings.filter((f) => f.severity === severity);
   if (of('note').length) record(db, id, 'review-notes', listFindings(of('note')));
   return !of('critical').length || failed(job, `critical review findings:\n${listFindings(of('critical'))}`);
@@ -169,7 +183,7 @@ async function review(job) {
 async function land(job) {
   const { ctx, db, id, base, cwd, risk_paths } = job;
   if (!hasNewCommits(cwd, base)) return failed(job, 'no commit'); // the branch was lost while waiting
-  if (touchesRisk(changedFiles(cwd, base), risk_paths).length && !getTask(db, id).risk_approved) {
+  if (touchesRisk(changedFiles(cwd, base), [...GATE_PATHS, ...risk_paths]).length && !getTask(db, id).risk_approved) {
     return waitForOwner(job, 'risk approval');
   }
   const merged = ctx.merges.then(() => merge(job));
@@ -193,7 +207,8 @@ async function merge(job) {
   const state = checkoutState(projectDir, base);
   if (state !== 'clean') return waitForOwner(job, `merge deferred: ${state}`);
   if (statusOf(job) !== 'review') return false; // dropped during the checks
-  if (!fastForward(projectDir, commit)) return waitForOwner(job, 'merge deferred: fast-forward failed');
+  const { ok, reason } = fastForward(projectDir, commit);
+  if (!ok) return waitForOwner(job, `merge deferred: fast-forward failed: ${reason.split('\n', 1)[0]}`);
   move(db, id, 'done', { detail: commit });
   removeWorktree(projectDir, id);
   return true;
@@ -222,9 +237,12 @@ function lastFailure({ db, id }, note) {
 function developerPrompt(job) {
   const task = getTask(job.db, job.id);
   const files = JSON.parse(task.protected_files ?? '[]').map((f) => `- ${f}`).join('\n');
+  const planned = job.db.prepare(`SELECT title FROM tasks WHERE id <> ? AND status NOT IN ('done', 'dropped')
+    ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)`).all(job.id).map((t) => `- ${t.title}`).join('\n');
   return taskPrompt(task)
     + section('Acceptance tests: do not modify these files', files)
-    + section('The previous attempt was sent back', lastFailure(job, task.note));
+    + section('The previous attempt was sent back', lastFailure(job, task.note))
+    + section('Already planned (do not report these as discovered)', planned);
 }
 
 const reviewerPrompt = (task, diff) => `# ${task.id}: ${task.title}${section('Acceptance', task.acceptance)}`

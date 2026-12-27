@@ -26,6 +26,7 @@ Your final answer is the JSON object and nothing else.
 - `done`: what you completed.
 - `not_done`: what the task asked for that you did not complete.
 - `deviations`: where you did something differently from the task, and why.
-- `discovered`: anything you noticed but did not do, each with `title` and `description`.
+- `discovered`: work outside this task that no other planned task will do, each with `title` and
+  `description`. Leave out what the prompt lists as already planned. An empty list is normal.
 - `needs_help`: null, or a short question if the task cannot be completed. Ask instead of guessing.
 - `test_files`: the test files you added or changed.

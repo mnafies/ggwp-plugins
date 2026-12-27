@@ -8,7 +8,7 @@ import {
   attributionHits, changedFiles, globMatch, runChecks, touchesProtected, touchesRisk,
 } from '../src/gate.js';
 import { killAll } from '../src/procs.js';
-import { ggwp, git, ready, tmpProject, writeAgents } from './helpers.js';
+import { BIN, R, T, ggwp, git, importFile, ready, tmpProject, writeAgents } from './helpers.js';
 
 const setCommands = (dir, commands) =>
   writeFileSync(join(dir, '.ggwp/project.json'), JSON.stringify(commands));
@@ -138,6 +138,23 @@ await runChecks(process.argv[2], process.argv[2], 'T-01');
   await until(() => !alive(pid), 2000);
 });
 
+test('a background process left by a check is killed when its shell exits', async (t) => {
+  const p = tmpProject();
+  setCommands(p, { test: 'sleep 30 & echo $! > child.pid' });
+  assert.equal((await runChecks(p, p, 'T-01')).ok, true);
+  const pid = Number(readFileSync(join(p, 'child.pid'), 'utf8'));
+  t.after(() => alive(pid) && process.kill(pid, 'SIGKILL'));
+  await until(() => !alive(pid), 2000);
+});
+
+test('test code run by the gate cannot take owner decisions', async () => {
+  const { dir, db } = ready();
+  assert.equal(importFile(dir, { requirements: [R('R-01')], tasks: [T('a', ['R-01'])] }).code, 0);
+  setCommands(dir, { test: `'${BIN}' waive R-01 --reason x` });
+  assert.equal((await runChecks(dir, dir, 'T-01')).failed, 'test');
+  assert.equal(db.prepare('SELECT waived_reason FROM requirements').get().waived_reason, null);
+});
+
 test('killAll ends a running check', async () => {
   const p = tmpProject();
   setCommands(p, { test: 'touch started; sleep 30' });
@@ -237,8 +254,10 @@ test('attribution in a commit message is detected', () => {
   commit(dir, 'c.txt', 'add c', 'Co-Authored-By: A Person <person@example.invalid>');
   assert.deepEqual(attributionHits(dir, 'master'), ['add b']);
   commit(dir, 'd.txt', 'add d 🤖');
-  commit(dir, 'e.txt', 'add e', 'Generated with a tool');
-  assert.deepEqual(attributionHits(dir, 'master').sort(), ['add b', 'add d 🤖', 'add e']);
+  commit(dir, 'e.txt', 'add e', 'types generated with protoc');
+  commit(dir, 'f.txt', 'add f', 'Generated with [Claude Code](https://example.invalid)');
+  commit(dir, 'g.txt', 'add g', 'generated with claude');
+  assert.deepEqual(attributionHits(dir, 'master').sort(), ['add b', 'add d 🤖', 'add f', 'add g']);
 });
 
 test('baseline exits 1 when tests fail', () => {

@@ -194,11 +194,15 @@ export function addFix(db, { title, description, acceptance, paths = [] }) {
   });
 }
 
+const normalizeTitle = (title) =>
+  title.toLowerCase().replace(/\s+/g, ' ').replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, '');
+
 /** Work found by a worker on the way: it has no requirement and waits for the owner. */
 export function addDiscovered(db, { title, description }) {
   if (!isText(title)) return null;
   return tx(db, () => {
-    if (db.prepare('SELECT 1 FROM tasks WHERE triage = 1 AND title = ?').get(title)) return null;
+    const wanted = normalizeTitle(title);
+    if (db.prepare('SELECT title FROM tasks').all().some((t) => normalizeTitle(t.title) === wanted)) return null;
     const id = taskId(nextNumber(db, 'tasks', 'T-'));
     insertTask(db, id, { title, description, acceptance: description, paths: [], requirements: [] }, []);
     update(db, id, { triage: 1, needs_you: 'triage' });

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/db.js';
 import { move } from '../src/tasks.js';
 
-const BIN = fileURLToPath(new URL('../bin/ggwp', import.meta.url));
+export const BIN = fileURLToPath(new URL('../bin/ggwp', import.meta.url));
 const STUB = fileURLToPath(new URL('./stub-claude.js', import.meta.url));
 const TEST_COMMANDS = { pass: 'true', fail: 'false', none: '' };
 const worker = { agent: 'claude', model: 'opus' };

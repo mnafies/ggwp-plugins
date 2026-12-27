@@ -27,13 +27,13 @@ const CRASH = { is_error: true, raw: JSON.stringify({ is_error: true, result: 'u
 const play = (dir, plan) => Object.assign(process.env, stubPlan(dir, plan));
 
 /** Project with imported tasks T-01, T-02, ... whose workers play the stub plan. */
-function project(plan, { tasks = [T('a', ['R-01'])], tests, testCommand, agents } = {}) {
+function project(plan, { tasks = [T('a', ['R-01'])], tests, testCommand, commands = testCommand && { test: testCommand }, agents } = {}) {
   const p = ready({ tests });
-  if (testCommand) {
-    writeFileSync(join(p.dir, '.ggwp/project.json'), JSON.stringify({ base_branch: 'master', test: testCommand }));
+  if (commands) {
+    writeFileSync(join(p.dir, '.ggwp/project.json'), JSON.stringify({ base_branch: 'master', ...commands }));
   }
   if (agents) writeAgents(p.dir, agents);
-  if (testCommand || agents) git(p.dir, 'commit', '-q', '-am', 'configure');
+  if (commands || agents) git(p.dir, 'commit', '-q', '-am', 'configure');
   const r = importFile(p.dir, { requirements: [R('R-01')], tasks });
   assert.equal(r.code, 0, r.stderr);
   play(p.dir, plan);
@@ -252,7 +252,8 @@ test('a refused fast-forward defers the merge', async () => {
   });
   writeFileSync(join(dir, '.git/index.lock'), '');
   await runScheduler(dir);
-  assert.deepEqual([task(db).status, task(db).needs_you], ['review', 'merge deferred: fast-forward failed']);
+  assert.equal(task(db).status, 'review');
+  assert.match(task(db).needs_you, /^merge deferred: fast-forward failed: .*index\.lock.*$/);
   assert.equal(head(dir), base);
 });
 
@@ -268,6 +269,29 @@ test('developer changing protected tests is refused', async () => {
   assert.equal(show(dir, 't/a.test.js'), 'strict');
   assert.match(prompts(dir, 'developer:T-01')[0], /not modify[\s\S]*t\/a\.test\.js/);
   assert.equal(calls(dir, 'test-writer:T-01').length, 1);
+});
+
+test('files the test-writer committed are protected even when its report omits them', async () => {
+  const { dir, db, base } = project({
+    'test-writer:T-01': [work({ 't/a.test.js': 'strict\n' })],
+    'developer:T-01': [work({ 'src/a/a.js': 'a\n', 't/a.test.js': 'weak\n' })],
+    'reviewer:T-01': [reviewed()],
+  }, { tasks: [{ ...T('a', ['R-01']), acceptance_tests: true }], agents: { limits: { retries: 1 } } });
+  await runScheduler(dir);
+  assert.deepEqual([task(db).status, task(db).reason], ['blocked', 'changed protected tests: t/a.test.js']);
+  assert.equal(task(db).protected_files, '["t/a.test.js"]');
+  assert.equal(head(dir), base);
+});
+
+test('checks that change tracked files fail the task', async () => {
+  const { dir, db, base } = project({
+    'developer:T-01': [work({ 'src/a/a.js': 'a\n' })],
+    'reviewer:T-01': [reviewed()],
+  }, { agents: { limits: { retries: 1 } }, commands: { lint: 'echo formatted > src/a/a.js; touch untracked', test: 'true' } });
+  await runScheduler(dir);
+  assert.deepEqual([task(db).status, task(db).reason], ['blocked', 'checks changed tracked files: src/a/a.js']);
+  assert.deepEqual(events(db, 'checks-passed'), []);
+  assert.equal(head(dir), base);
 });
 
 for (const [decision, firstRun] of [
@@ -357,6 +381,28 @@ test('worker error pauses the scheduler without counting an attempt', async () =
   assert.equal(calls(dir, 'developer:T-01').length, 0); // waits for the owner
 });
 
+for (const role of ['test-writer', 'developer', 'reviewer']) {
+  test(`a ${role} timeout blocks its task and the scheduler goes on`, async () => {
+    const plan = {
+      'test-writer:T-01': [work({ 't/a.test.js': 'x\n' })],
+      'developer:T-01': [work({ 'src/a/a.js': 'a\n' })],
+      'reviewer:T-01': [reviewed()],
+      'test-writer:T-02': [idle({ needs_help: 'which one?' })],
+    };
+    plan[`${role}:T-01`][0].sleep_ms = 60_000;
+    const { dir, db, base } = project(plan, {
+      tasks: ['a', 'b'].map((k) => ({ ...T(k, ['R-01']), acceptance_tests: true })),
+      agents: { limits: { parallel: 1, timeout_minutes: 0.2 } },
+    });
+    assert.deepEqual(await runScheduler(dir), { stopped: 'idle' });
+    const t = task(db);
+    assert.deepEqual([t.status, t.reason, t.needs_you, t.attempts, t.pid], ['blocked', 'worker timed out', null, 0, null]);
+    assert.deepEqual([task(db, 'T-02').status, task(db, 'T-02').reason], ['blocked', 'which one?']);
+    assert.equal(head(dir), base);
+    assert.equal(ggwp(dir, 'decide', 'T-01', 'redirect', '--note', 'smaller steps').code, 0);
+  });
+}
+
 test('checks that cannot start pause the scheduler without counting an attempt', async () => {
   const { dir, db } = project({ 'developer:T-01': [work({ 'src/a/a.js': 'a\n' })] });
   const bin = mkdtempSync(join(tmpdir(), 'ggwp-no-sh-'));
@@ -403,6 +449,18 @@ test('risk path waits for approval, then merges', async () => {
   assert.equal(task(db).status, 'done');
   assert.equal(show(dir, 'src/auth/a.js'), 'a');
 });
+
+for (const file of ['.ggwp/project.json', '.ggwp/.gitignore', '.claude/settings.json', 'src/.claude/x.md']) {
+  test(`a change to ${file} waits for approval without being configured`, async () => {
+    const { dir, db, base } = project({
+      'developer:T-01': [work({ [file]: '{"base_branch":"master","test":"true"}\n' })],
+      'reviewer:T-01': [reviewed()],
+    });
+    await runScheduler(dir);
+    assert.deepEqual([task(db).status, task(db).needs_you], ['review', 'risk approval']);
+    assert.equal(head(dir), base);
+  });
+}
 
 test('merge conflict requeues without an attempt', async () => {
   const { dir, db } = project({
@@ -503,6 +561,17 @@ test('discovered work lands in backlog flagged for triage', async () => {
   assert.equal(found.length, 1);
   assert.deepEqual([found[0].status, found[0].triage, found[0].needs_you], ['backlog', 1, 'triage']);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM task_requirements WHERE task_id = ?').get(found[0].id).n, 0);
+});
+
+test('the developer is told which open tasks are already planned', async () => {
+  const { dir, db } = project({
+    'developer:T-01': [idle({ needs_help: 'x' })],
+  }, { tasks: [T('a', ['R-01']), T('b', ['R-01'], ['a']), T('c', ['R-01'], ['a'])] });
+  assert.equal(ggwp(dir, 'decide', 'T-03', 'drop', '--reason', 'x').code, 0);
+  await runScheduler(dir);
+  assert.equal(task(db).status, 'blocked');
+  const planned = prompts(dir, 'developer:T-01')[0].split('## Already planned (do not report these as discovered)\n')[1];
+  assert.equal(planned, '- Task b');
 });
 
 test('a task the owner drops mid-run stays dropped and is not merged', async () => {

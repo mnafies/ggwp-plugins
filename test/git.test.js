@@ -167,12 +167,14 @@ test('fastForward moves base only when it can', () => {
   commit(p, 'b.txt', 'b');
   const before = head(p);
 
-  assert.equal(fastForward(p, branch), false); // diverged
+  const refused = fastForward(p, branch); // diverged
+  assert.equal(refused.ok, false);
+  assert.match(refused.reason, /^fatal: Not possible to fast-forward/);
   assert.equal(head(p), before);
   assert.equal(git(p, 'diff', 'HEAD'), '');
 
   assert.equal(mergeBaseIn(dir, 'master'), 'ok');
-  assert.equal(fastForward(p, branch), true);
+  assert.equal(fastForward(p, branch).ok, true);
   assert.equal(head(p), head(dir));
 });
 
@@ -184,7 +186,9 @@ test('fastForward never overwrites an ignored file of the owner', () => {
   writeFileSync(join(p, '.env'), 'owner');
   const before = head(p);
 
-  assert.equal(fastForward(p, branch), false);
+  const { ok, reason } = fastForward(p, branch);
+  assert.equal(ok, false);
+  assert.match(reason, /overwritten[\s\S]*\.env/);
   assert.equal(head(p), before);
   assert.equal(readFileSync(join(p, '.env'), 'utf8'), 'owner');
 });
@@ -196,12 +200,12 @@ test('fastForward really moves HEAD when the owner configured squash merges', ()
   commit(dir, 'a.txt', 'a');
   git(p, 'config', 'branch.master.mergeoptions', '--squash');
 
-  assert.equal(fastForward(p, branch), true);
+  assert.equal(fastForward(p, branch).ok, true);
   assert.equal(head(p), head(dir));
   assert.equal(git(p, 'status', '--porcelain'), '');
 });
 
-test('fastForward is false when the merge succeeds but HEAD does not contain the branch', () => {
+test('fastForward is not ok when the merge succeeds but HEAD does not contain the branch', () => {
   const p = tmpProject();
   const { dir, branch } = createWorktree(p, 'T-01', 'master');
   commit(dir, 'a.txt', 'a');
@@ -209,7 +213,7 @@ test('fastForward is false when the merge succeeds but HEAD does not contain the
   // git ignores the post-merge exit status, so the merge still reports success.
   writeFileSync(join(p, '.git/hooks/post-merge'), '#!/bin/sh\ngit reset -q --hard ORIG_HEAD\n', { mode: 0o755 });
 
-  assert.equal(fastForward(p, branch), false);
+  assert.deepEqual(fastForward(p, branch), { ok: false, reason: 'the merge succeeded but HEAD does not contain it' });
   assert.equal(head(p), before);
 });
 

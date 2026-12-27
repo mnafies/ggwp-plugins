@@ -5,7 +5,7 @@ import { loadAgents, loadProject } from './config.js';
 import { killGroup, track, untrack } from './procs.js';
 
 const STEPS = ['install', 'build', 'lint', 'test'];
-const ATTRIBUTION = /co-authored-by:.*(claude|anthropic)|generated with|🤖/i;
+const ATTRIBUTION = /co-authored-by:.*(claude|anthropic)|generated with \[?claude|🤖/i;
 
 export async function runChecks(projectDir, cwd, label) {
   // A missing project.json is "no test command"; an unreadable one is still a config error.
@@ -48,7 +48,10 @@ function runCommand(command, cwd, log, timeout) {
     let child;
     try {
       // detached: the shell leads its own process group, so a timeout can kill its children too.
-      child = spawn('sh', ['-c', command], { cwd, stdio: ['ignore', log, log], detached: true });
+      // GGWP_WORKER: the commands run code written by workers, which must not take owner decisions.
+      child = spawn('sh', ['-c', command], {
+        cwd, env: { ...process.env, GGWP_WORKER: '1' }, stdio: ['ignore', log, log], detached: true,
+      });
     } catch (err) {
       resolve({ kind: 'infrastructure', reason: err.message });
       return;
@@ -67,6 +70,7 @@ function runCommand(command, cwd, log, timeout) {
     };
     child.on('error', (err) => done({ kind: 'infrastructure', reason: err.message }));
     child.on('exit', (code, signal) => {
+      killGroup(child.pid); // a server left behind would hold its port against the next gate
       if (timedOut) done({ kind: 'timeout', reason: 'timeout' });
       else done(code === 0 ? {} : { reason: signal ?? `exit ${code}` });
     });

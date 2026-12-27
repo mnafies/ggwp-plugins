@@ -318,6 +318,14 @@ test('rework clears a scheduler wait state and nothing else', () => {
   }
 });
 
+test('discovered work that is already a task is skipped, however it is spelled', () => {
+  const { db } = setup();
+  for (const title of ['Task a', '  task   A. ', '"TASK a"!']) {
+    assert.equal(addDiscovered(db, { title, description: 'd' }), null, title);
+  }
+  assert.equal(addDiscovered(db, { title: 'Task a b', description: 'd' }), 'T-02');
+});
+
 test('discovered work waits in backlog until the owner keeps it', () => {
   const { dir, db } = setup();
   assert.equal(addDiscovered(db, { title: 'Slow query', description: 'Add an index' }), 'T-02');

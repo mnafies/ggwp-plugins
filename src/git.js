@@ -102,16 +102,27 @@ export function checkoutState(projectDir, base) {
   return status === '' ? 'clean' : 'dirty';
 }
 
-/** Moves whatever is checked out in projectDir: call checkoutState first. */
+/** Tracked files that differ from HEAD, as git status lists them. */
+export const changedTracked = (cwd) =>
+  run(cwd, ['status', '--porcelain', '--untracked-files=no', '--no-renames']).stdout
+    .split('\n').filter(Boolean).map((line) => line.slice(3));
+
+/**
+ * Moves whatever is checked out in projectDir: call checkoutState first.
+ * Returns `ok`, and git's `reason` when base did not move to the branch.
+ */
 export function fastForward(projectDir, branch) {
   // Ignored files are overwritten by default, and autostash would rewrite uncommitted work.
   // --no-squash: branch.<name>.mergeoptions=--squash exits 0 with HEAD unmoved and files staged.
+  // Without the advice git's error comes first.
   const args = [
-    'merge', '--ff-only', '--no-squash', '--no-overwrite-ignore', '--no-autostash',
+    '-c', 'advice.diverging=false', 'merge', '--ff-only', '--no-squash', '--no-overwrite-ignore', '--no-autostash',
     '--end-of-options', branch,
   ];
-  if (run(projectDir, args, [0, 1, 2, 128]).status !== 0) return false;
+  const r = run(projectDir, args, [0, 1, 2, 128]);
+  if (r.status !== 0) return { ok: false, reason: (r.stderr || r.stdout).trim() };
   // Exit 0 is not proof: the branch must really be in HEAD (a post-merge hook can move it back).
   const landed = ['merge-base', '--is-ancestor', '--end-of-options', branch, 'HEAD'];
-  return run(projectDir, landed, [0, 1]).status === 0;
+  if (run(projectDir, landed, [0, 1]).status === 0) return { ok: true };
+  return { ok: false, reason: 'the merge succeeded but HEAD does not contain it' };
 }
