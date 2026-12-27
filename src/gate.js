@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadAgents, loadProject } from './config.js';
+import { killGroup, track, untrack } from './procs.js';
 
 const STEPS = ['install', 'build', 'lint', 'test'];
 const ATTRIBUTION = /co-authored-by:.*(claude|anthropic)|generated with|🤖/i;
@@ -39,37 +40,9 @@ export async function runChecks(projectDir, cwd, label) {
   }
 }
 
-// Live child process-group ids. Detached groups do not get the terminal's or the parent's signals.
-const running = new Set();
-let forwarding = false;
-
-function killGroup(pid) {
-  try {
-    process.kill(-pid, 'SIGKILL');
-  } catch (err) {
-    if (err.code !== 'ESRCH') throw err; // the group is already gone
-  }
-}
-
-export function killRunningChecks() {
-  for (const pid of running) killGroup(pid);
-  running.clear();
-}
-
-function forwardSignals() {
-  if (forwarding) return;
-  forwarding = true;
-  const onSignal = (signal) => {
-    killRunningChecks();
-    process.kill(process.pid, signal); // `once` already removed us, so this takes the default action
-  };
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, onSignal);
-}
-
 /** Resolves to {} on exit 0, else {reason} plus a kind for anything but a plain failure. */
 function runCommand(command, cwd, log, timeout) {
   return new Promise((resolve) => {
-    forwardSignals(); // before the spawn, so no child ever runs unguarded
     let child;
     try {
       // detached: the shell leads its own process group, so a timeout can kill its children too.
@@ -78,7 +51,7 @@ function runCommand(command, cwd, log, timeout) {
       resolve({ kind: 'infrastructure', reason: err.message });
       return;
     }
-    if (child.pid) running.add(child.pid); // no pid: the spawn failed and 'error' follows
+    track(child.pid); // no pid: the spawn failed and 'error' follows
     let timedOut = false;
     // Node fires a delay above 2^31-1 ms immediately.
     const timer = setTimeout(() => {
@@ -87,7 +60,7 @@ function runCommand(command, cwd, log, timeout) {
     }, Math.min(timeout, 2 ** 31 - 1));
     const done = (result) => {
       clearTimeout(timer);
-      running.delete(child.pid);
+      untrack(child.pid);
       resolve(result);
     };
     child.on('error', (err) => done({ kind: 'infrastructure', reason: err.message }));

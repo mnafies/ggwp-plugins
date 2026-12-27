@@ -5,8 +5,9 @@ import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  attributionHits, changedFiles, globMatch, killRunningChecks, runChecks, touchesProtected, touchesRisk,
+  attributionHits, changedFiles, globMatch, runChecks, touchesProtected, touchesRisk,
 } from '../src/gate.js';
+import { killAll } from '../src/procs.js';
 import { ggwp, git, ready, tmpProject, writeAgents } from './helpers.js';
 
 const setCommands = (dir, commands) =>
@@ -137,13 +138,13 @@ await runChecks(process.argv[2], process.argv[2], 'T-01');
   await until(() => !alive(pid), 2000);
 });
 
-test('killRunningChecks ends a running check', async () => {
+test('killAll ends a running check', async () => {
   const p = tmpProject();
   setCommands(p, { test: 'touch started; sleep 30' });
   const checks = runChecks(p, p, 'T-01');
   await until(() => existsSync(join(p, 'started')));
   const killed = Date.now();
-  killRunningChecks();
+  killAll();
   const r = await checks;
   assert.ok(Date.now() - killed < 2000);
   assert.deepEqual([r.ok, r.failed, r.infra], [false, 'test', false]);
