@@ -327,8 +327,14 @@ export function waive(db, id, reason) {
   });
 }
 
+/** A deferred transaction: one snapshot, without taking the write lock from the scheduler. */
 export function status(db) {
-  return tx(db, () => readStatus(db));
+  db.exec('BEGIN');
+  try {
+    return readStatus(db);
+  } finally {
+    if (db.isTransaction) db.exec('COMMIT');
+  }
 }
 
 function readStatus(db) {

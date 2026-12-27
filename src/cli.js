@@ -1,6 +1,8 @@
+import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { startBoard } from './board.js';
 import { ConfigError, loadAgents, loadProject } from './config.js';
 import { openDb } from './db.js';
 import { logTail, runChecks } from './gate.js';
@@ -135,6 +137,23 @@ const commands = {
       const { stopped, reason } = await runScheduler(dir);
       console.log(reason ? `${stopped}: ${reason.replace(/\s+/g, ' ')}` : stopped);
       console.log(summary(withDb(dir, status)));
+    },
+  },
+  board: {
+    options: { port: text },
+    async run(dir, _, { port }) {
+      if (port !== undefined && !(/^\d+$/.test(port) && Number(port) <= 65535)) {
+        throw new UsageError('board: --port must be a number from 0 to 65535');
+      }
+      const server = startBoard(dir, port === undefined ? undefined : Number(port));
+      try {
+        await once(server, 'listening');
+      } catch (err) {
+        throw new TaskError(err.code === 'EADDRINUSE'
+          ? `board: port ${err.port} is already in use; choose another with --port`
+          : `board: ${err.message}`);
+      }
+      console.log(`http://127.0.0.1:${server.address().port}`);
     },
   },
   status: {
