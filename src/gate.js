@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadAgents, loadProject } from './config.js';
@@ -85,6 +85,13 @@ function gitList(cwd, base, range, ...args) {
 // --no-renames: a renamed file must also be listed under its old, possibly protected, name.
 export const changedFiles = (cwd, base) =>
   gitList(cwd, base, '...', 'diff', '--name-only', '--no-renames').filter(Boolean);
+
+/** The two trees directly, whatever the history between them looks like. */
+export const changedSince = (cwd, commit) =>
+  gitList(cwd, commit, '..', 'diff', '--name-only', '--no-renames').filter(Boolean);
+
+export const isAncestor = (cwd, commit) =>
+  spawnSync('git', ['merge-base', '--is-ancestor', '--end-of-options', commit, 'HEAD'], { cwd }).status === 0;
 
 export const touchesProtected = (files, protectedFiles) => files.filter((f) => protectedFiles.includes(f));
 

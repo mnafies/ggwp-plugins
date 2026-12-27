@@ -294,6 +294,26 @@ for (const [decision, firstRun] of [
   });
 }
 
+const REWRITTEN = 'history with the acceptance tests was rewritten';
+for (const [name, files, reason] of [
+  ['deleted', { 't/a.test.js': null }, `t/a.test.js, ${REWRITTEN}`],
+  ['left alone', {}, REWRITTEN],
+]) {
+  test(`amending the protected tests commit is refused, test ${name}`, async () => {
+    const { dir, db, base } = project({
+      'test-writer:T-01': [work({ 't/a.test.js': 'strict\n' }, { result: { test_files: ['t/a.test.js'] } })],
+      'developer:T-01': [work({ 'src/a/a.js': 'a\n', ...files }, { amend: true })],
+      'reviewer:T-01': [reviewed()],
+    }, { tasks: [{ ...T('a', ['R-01']), acceptance_tests: true }], agents: { limits: { retries: 1 } } });
+    await runScheduler(dir);
+    assert.deepEqual(
+      [task(db).status, task(db).attempts, task(db).reason],
+      ['blocked', 1, `changed protected tests: ${reason}`],
+    );
+    assert.equal(head(dir), base);
+  });
+}
+
 test('ai attribution in a commit is refused', async () => {
   const { dir, db, base } = project({
     'developer:T-01': [work({ 'src/a/a.js': 'a\n' }, { message: 'x\n\nCo-Authored-By: Claude <x@example.invalid>' })],

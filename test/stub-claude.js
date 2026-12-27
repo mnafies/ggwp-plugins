@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stands in for `claude -p` in tests: plays the next entry of GGWP_STUB_PLAN for this role and task.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -43,7 +43,8 @@ async function main(planPath) {
   for (const [path, content] of Object.entries(entry.files ?? {})) {
     const target = resolve(path);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content);
+    if (content === null) rmSync(target);
+    else writeFileSync(target, content);
     if (!relative(process.cwd(), target).startsWith('..')) written.push(target);
   }
   if (entry.commit) {
@@ -51,7 +52,7 @@ async function main(planPath) {
     execFileSync('git', [
       '-c', 'user.name=ggwp stub', '-c', 'user.email=stub@example.invalid',
       '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
-      'commit', '-q', '-m', entry.message ?? `stub ${key}`,
+      'commit', '-q', ...(entry.amend ? ['--amend', '--no-edit'] : ['-m', entry.message ?? `stub ${key}`]),
     ]);
   }
   // A child that outlives the stub and keeps its output pipes open.

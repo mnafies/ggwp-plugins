@@ -1,6 +1,8 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { attributionHits, changedFiles, logTail, runChecks, touchesProtected, touchesRisk } from './gate.js';
+import {
+  attributionHits, changedFiles, changedSince, isAncestor, logTail, runChecks, touchesProtected, touchesRisk,
+} from './gate.js';
 import {
   checkoutState, createWorktree, discardUncommitted, fastForward, hasNewCommits, headOf, mergeBaseIn, onTaskBranch,
   removeWorktree, writeDiff,
@@ -139,7 +141,8 @@ async function verify(job) {
   if (attributed.length) return failed(job, `ai attribution in commit: ${attributed.join(', ')}`);
   const written = lastDetail(job, 'tests-written');
   const protectedFiles = JSON.parse(getTask(db, id).protected_files ?? '[]');
-  const changed = written ? touchesProtected(changedFiles(cwd, written), protectedFiles) : [];
+  const changed = written ? touchesProtected(changedSince(cwd, written), protectedFiles) : [];
+  if (written && !isAncestor(cwd, written)) changed.push('history with the acceptance tests was rewritten');
   return !changed.length || failed(job, `changed protected tests: ${changed.join(', ')}`);
 }
 
