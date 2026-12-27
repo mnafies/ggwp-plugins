@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  checkoutState, createWorktree, fastForward, hasNewCommits, mergeBaseIn, removeWorktree,
+  checkoutState, createWorktree, fastForward, hasNewCommits, mergeBaseIn, onTaskBranch,
+  removeWorktree,
 } from '../src/git.js';
 import { git, ready, tmpProject } from './helpers.js';
 
@@ -186,4 +187,41 @@ test('fastForward never overwrites an ignored file of the owner', () => {
   assert.equal(fastForward(p, branch), false);
   assert.equal(head(p), before);
   assert.equal(readFileSync(join(p, '.env'), 'utf8'), 'owner');
+});
+
+test('fastForward really moves HEAD when the owner configured squash merges', () => {
+  const p = tmpProject();
+  commit(p, '.gitignore', '.ggwp/worktrees/\n');
+  const { dir, branch } = createWorktree(p, 'T-01', 'master');
+  commit(dir, 'a.txt', 'a');
+  git(p, 'config', 'branch.master.mergeoptions', '--squash');
+
+  assert.equal(fastForward(p, branch), true);
+  assert.equal(head(p), head(dir));
+  assert.equal(git(p, 'status', '--porcelain'), '');
+});
+
+test('fastForward is false when the merge succeeds but HEAD does not contain the branch', () => {
+  const p = tmpProject();
+  const { dir, branch } = createWorktree(p, 'T-01', 'master');
+  commit(dir, 'a.txt', 'a');
+  const before = head(p);
+  // git ignores the post-merge exit status, so the merge still reports success.
+  writeFileSync(join(p, '.git/hooks/post-merge'), '#!/bin/sh\ngit reset -q --hard ORIG_HEAD\n', { mode: 0o755 });
+
+  assert.equal(fastForward(p, branch), false);
+  assert.equal(head(p), before);
+});
+
+test('onTaskBranch', () => {
+  const p = tmpProject();
+  assert.equal(onTaskBranch(p, 'T-01'), false);
+  const { dir } = createWorktree(p, 'T-01', 'master');
+  assert.equal(onTaskBranch(p, 'T-01'), true);
+  git(dir, 'checkout', '-q', '-b', 'side');
+  assert.equal(onTaskBranch(p, 'T-01'), false);
+  git(dir, 'checkout', '-q', '--detach');
+  assert.equal(onTaskBranch(p, 'T-01'), false);
+  rmSync(dir, { recursive: true });
+  assert.equal(onTaskBranch(p, 'T-01'), false);
 });

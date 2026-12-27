@@ -38,6 +38,14 @@ export function createWorktree(projectDir, taskId, base) {
   return { dir, branch };
 }
 
+/** A worker can switch branches, which leaves its commits outside ggwp/<taskId>. */
+export function onTaskBranch(projectDir, taskId) {
+  const { dir, branch } = paths(projectDir, taskId);
+  // Exit 1 is a detached HEAD.
+  return isWorktree(projectDir, dir)
+    && run(dir, ['symbolic-ref', '-q', 'HEAD'], [0, 1]).stdout.trim() === `refs/heads/${branch}`;
+}
+
 export function removeWorktree(projectDir, taskId) {
   const { dir, branch } = paths(projectDir, taskId);
   run(projectDir, ['worktree', 'prune']);
@@ -56,7 +64,9 @@ export function mergeBaseIn(cwd, base) {
   const wasMerging = merging();
 
   // --ff: the owner's merge.ff=only would refuse every merge of a diverged base.
-  const args = [...identity, 'merge', '--ff', '--no-edit', base];
+  const args = [
+    ...identity, 'merge', '--ff', '--no-edit', '--no-rerere-autoupdate', '--end-of-options', base,
+  ];
   const r = run(cwd, args, [0, 1, 2, 128]);
   if (r.status === 0) return 'ok';
 
@@ -79,6 +89,13 @@ export function checkoutState(projectDir, base) {
 /** Moves whatever is checked out in projectDir: call checkoutState first. */
 export function fastForward(projectDir, branch) {
   // Ignored files are overwritten by default, and autostash would rewrite uncommitted work.
-  const args = ['merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', branch];
-  return run(projectDir, args, [0, 1, 2, 128]).status === 0;
+  // --no-squash: branch.<name>.mergeoptions=--squash exits 0 with HEAD unmoved and files staged.
+  const args = [
+    'merge', '--ff-only', '--no-squash', '--no-overwrite-ignore', '--no-autostash',
+    '--end-of-options', branch,
+  ];
+  if (run(projectDir, args, [0, 1, 2, 128]).status !== 0) return false;
+  // Exit 0 is not proof: the branch must really be in HEAD (a post-merge hook can move it back).
+  const landed = ['merge-base', '--is-ancestor', '--end-of-options', branch, 'HEAD'];
+  return run(projectDir, landed, [0, 1]).status === 0;
 }
