@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TransitionError, block, fail, move, promote, requeue, status } from '../src/tasks.js';
+import { TransitionError, addDiscovered, block, fail, move, promote, requeue, status } from '../src/tasks.js';
 import { R, T, ggwp, importFile, ready, toInProgress } from './helpers.js';
 
 /** Project with T-01, T-02, ... imported under R-01. */
@@ -256,4 +256,39 @@ test('keep is refused on scheduler waiting states', () => {
     assert.deepEqual([task(db).needs_you, task(db).triage], [pending, 1]);
     assert.deepEqual(events(db), []);
   }
+});
+
+test('rework clears a scheduler wait state and nothing else', () => {
+  const { dir, db } = setup();
+  toInProgress(db, 'T-01');
+  const rework = {
+    fail: () => fail(db, 'T-01', 'tests', undefined, 99),
+    requeue: () => requeue(db, 'T-01', 'merge conflict'),
+    redirect: () => {
+      block(db, 'T-01', 'needs help');
+      ok(dir, 'decide', 'T-01', 'redirect', '--note', 'x');
+      move(db, 'T-01', 'in_progress');
+    },
+  };
+  for (const [name, act] of Object.entries(rework)) {
+    for (const [before, after] of [['risk approval', null], ['merge deferred: dirty', null],
+      ['requirement changed', 'requirement changed'], [null, null]]) {
+      db.prepare('UPDATE tasks SET needs_you = ?').run(before);
+      act();
+      assert.equal(task(db).needs_you, after, `${name}: ${before}`);
+    }
+  }
+});
+
+test('discovered work waits in backlog until the owner keeps it', () => {
+  const { dir, db } = setup();
+  assert.equal(addDiscovered(db, { title: 'Slow query', description: 'Add an index' }), 'T-02');
+  assert.equal(addDiscovered(db, { title: 'Slow query', description: 'again' }), null);
+  assert.equal(addDiscovered(db, { title: ' ', description: 'no title' }), null);
+  const t = task(db, 'T-02');
+  assert.deepEqual([t.status, t.triage, t.needs_you, t.description], ['backlog', 1, 'triage', 'Add an index']);
+  assert.deepEqual(status(db).columns.backlog.find((x) => x.id === 'T-02').requirements, []);
+  assert.deepEqual(promote(db), ['T-01']);
+  ok(dir, 'decide', 'T-02', 'keep');
+  assert.deepEqual(promote(db), ['T-02']);
 });

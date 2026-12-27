@@ -164,6 +164,18 @@ export function addFix(db, { title, description, acceptance, paths = [] }) {
   });
 }
 
+/** Work found by a worker on the way: it has no requirement and waits for the owner. */
+export function addDiscovered(db, { title, description }) {
+  if (!isText(title)) return null;
+  return tx(db, () => {
+    if (db.prepare('SELECT 1 FROM tasks WHERE triage = 1 AND title = ?').get(title)) return null;
+    const id = taskId(nextNumber(db, 'tasks', 'T-'));
+    insertTask(db, id, { title, description, acceptance: description, paths: [], requirements: [] }, []);
+    update(db, id, { triage: 1, needs_you: 'triage' });
+    return id;
+  });
+}
+
 const TERMINAL = ['done', 'dropped'];
 // `blocked` and `dropped` are reachable from any non-terminal status.
 const MOVES = {
@@ -176,14 +188,14 @@ const MOVES = {
 };
 const WORKING = ['in_progress', 'testing', 'review'];
 
-const getTask = (db, id) => db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) ?? reject(`no task "${id}"`);
+export const getTask = (db, id) => db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) ?? reject(`no task "${id}"`);
 
 export const record = (db, id, kind, detail, logPath) => db.prepare(
   'INSERT INTO events(task_id, at, kind, detail, log_path) VALUES(?, ?, ?, ?, ?)',
 ).run(id, now(), kind, detail ?? null, logPath ?? null);
 
-/** Column names come from this module only. Must run inside a transaction. */
-function update(db, id, fields) {
+/** Writes fields without a transition. Column names come from code, never from input. */
+export function update(db, id, fields) {
   const set = Object.keys(fields).map((name) => `${name} = ?, `).join('');
   db.prepare(`UPDATE tasks SET ${set}updated_at = ? WHERE id = ?`).run(...Object.values(fields), now(), id);
 }
@@ -215,11 +227,18 @@ function workingTask(db, id) {
   return task;
 }
 
+/** Rework makes a pending approval or deferred merge meaningless, and an earlier approval void. */
+const reworked = ({ needs_you }) => ({
+  risk_approved: 0,
+  needs_you: needs_you === 'risk approval' || needs_you?.startsWith('merge deferred') ? null : needs_you,
+});
+
 export function fail(db, id, detail, logPath, retries = 3) {
   return tx(db, () => {
-    const attempts = workingTask(db, id).attempts + 1;
+    const task = workingTask(db, id);
+    const attempts = task.attempts + 1;
     const to = attempts >= retries ? 'blocked' : 'in_progress';
-    const rework = { attempts, risk_approved: 0 };
+    const rework = { attempts, ...reworked(task) };
     setStatus(db, id, to, { detail, logPath }, to === 'blocked' ? { ...rework, reason: detail } : rework);
     return to;
   });
@@ -227,8 +246,8 @@ export function fail(db, id, detail, logPath, retries = 3) {
 
 export function requeue(db, id, note) {
   tx(db, () => {
-    workingTask(db, id);
-    setStatus(db, id, 'in_progress', { detail: note }, { note, risk_approved: 0 });
+    const task = workingTask(db, id);
+    setStatus(db, id, 'in_progress', { detail: note }, { note, ...reworked(task) });
   });
 }
 
@@ -241,7 +260,8 @@ export function promote(db) {
     const depStatuses = db.prepare(`SELECT t.status FROM task_deps d JOIN tasks t ON t.id = d.depends_on
       WHERE d.task_id = ?`);
     const moved = [];
-    for (const { id, needs_you } of db.prepare(`SELECT id, needs_you FROM tasks WHERE status = 'backlog'
+    for (const { id, needs_you } of db.prepare(`SELECT id, needs_you FROM tasks
+      WHERE status = 'backlog' AND triage = 0
       ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)`).all()) {
       const deps = depStatuses.all(id).map((d) => d.status);
       if (deps.includes('dropped')) {
@@ -257,9 +277,11 @@ export function promote(db) {
 
 export function redirect(db, id, note) {
   tx(db, () => {
-    const { status: from } = getTask(db, id);
-    if (from !== 'blocked') throw new TransitionError(`${id}: only a blocked task can be redirected (${from})`);
-    transition(db, id, 'todo', { detail: note }, { note, reason: null, attempts: 0, risk_approved: 0 });
+    const task = getTask(db, id);
+    if (task.status !== 'blocked') {
+      throw new TransitionError(`${id}: only a blocked task can be redirected (${task.status})`);
+    }
+    transition(db, id, 'todo', { detail: note }, { note, reason: null, attempts: 0, ...reworked(task) });
   });
 }
 
