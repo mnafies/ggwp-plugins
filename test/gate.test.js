@@ -325,3 +325,8 @@ test('a worker may only run check', () => {
   }
   assert.equal(ggwp(dir, 'check', { env }).code, 0);
 });
+
+test('risk paths match whatever the letter case, as the macOS file system does', () => {
+  const files = ['.GGWP/project.json', 'src/.Claude/x.md', 'src/Auth/login.js', 'src/cart.js'];
+  assert.deepEqual(touchesRisk(files, ['.ggwp/**', '**/.claude/**', '**/AUTH/**']), files.slice(0, 3));
+});

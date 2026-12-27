@@ -21,10 +21,11 @@ R-01: Add two numbers given as arguments and print the sum
 R-02: Reject a non-numeric argument with a message and exit code 2
 ```
 
+   This format is strict, so that no requirement is lost: plain `R-01: title` lines (a leading `- ` is fine), each id once. No bold, headings, numbering, checkboxes or tables for ids, and no other line may start with an id. Elsewhere in the doc, mention only ids this doc declares; refer to earlier work by its doc path, not its ids.
    Each title states one checkable behavior and covers only this change, not the whole application.
 6. To revise an existing doc instead, edit that file and keep the ids. A changed title makes `/ggwp:breakdown` flag the requirement so the owner can review its open tasks.
 7. Show the owner the doc path and the requirement list, and ask: "Do you approve this design doc?" Change it and ask again until you get an explicit yes. Silence, a question or "looks fine so far" is not approval.
-8. Only after that yes, run `ggwp doc approve docs/ggwp/<file>.md`. On exit 1, check that the path exists and is spelled correctly, and that you are at the project root. The approval holds for this exact text: after any later edit, ask again and approve again. Exit 3 means this session is a worker and may not approve: stop.
+8. Only after that yes, run `ggwp doc approve docs/ggwp/<file>.md`. On exit 1 with "line N: ...", fix that line, show the owner the change, ask for approval again and rerun. On any other exit 1, check that the path exists and is spelled correctly, and that you are at the project root. The approval holds for this exact text: after any later edit, ask again and approve again. Exit 3 means this session is a worker and may not approve: stop.
 9. Commit the doc, otherwise `ggwp run` refuses to start:
 
 ```bash

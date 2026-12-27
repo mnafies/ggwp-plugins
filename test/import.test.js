@@ -63,7 +63,7 @@ test('import rejects malformed plans and writes nothing', () => {
     [{ ...good, tasks: [{ ...T('a', ['R-01']), paths: 'src' }] }, /a: paths/],
     [{ ...good, tasks: [T('a', ['R-01']), T('b', [])] }, /b: names no requirement/],
   ]) {
-    const r = importFile(dir, plan);
+    const r = importRaw(dir, plan);
     assert.equal(r.code, 1, String(msg));
     assert.match(r.stderr, msg);
   }
@@ -85,7 +85,6 @@ test('import rejects a plan whose requirements differ from the doc', () => {
   const one = { requirements: [R('R-01')], tasks: [T('a', ['R-01'])] };
   const two = { requirements: [R('R-01'), R('R-02')], tasks: [T('a', ['R-01', 'R-02'])] };
   for (const [inDoc, plan, msg] of [
-    [[], one, /lists no requirements/],
     [[R('R-01'), R('R-02')], one, /^R-02 is in the doc but not in the plan$/m],
     [[R('R-01')], two, /^R-02 is not in the doc$/m],
   ]) {
@@ -100,7 +99,7 @@ test('import rejects a plan whose requirements differ from the doc', () => {
 });
 test('requirement lines in the doc may be list items', () => {
   const { dir } = ready();
-  writeFileSync(join(dir, DOC), 'See R-07 and R-08: not a line of its own\n\n- R-01: one\n  * R-02 : two\n');
+  writeFileSync(join(dir, DOC), 'See R-01 and R-02: not a line of its own\n\n- R-01: one\n  * R-02 : two\n');
   assert.equal(ggwp(dir, 'doc', 'approve', DOC).code, 0);
   const r = importRaw(dir, { requirements: [R('R-01'), R('R-02')], tasks: [T('a', ['R-01', 'R-02'])] });
   assert.equal(r.code, 0, r.stderr);
@@ -304,4 +303,50 @@ test('commands other than init and config check refuse an uninitialised director
     assert.match(r.stderr, /run "ggwp init" first/);
   }
   assert.equal(git(dir, 'status', '--porcelain', '-uall'), '');
+});
+
+const approveText = (dir, text) => {
+  writeFileSync(join(dir, DOC), text);
+  return ggwp(dir, 'doc', 'approve', DOC);
+};
+
+for (const line of ['**R-02**: b', '`R-02`: b', 'R-02 - b', '### R-02: b', '1. R-02: b', '| R-02 | b |', '- [x] R-02: b',
+  '_R-02_: b', 'r-02: b', 'R\u201302: b', 'R-02a: b', 'Requirement R-02: b', 'R-1: a, R-02: b']) {
+  test(`a doc that names a requirement as "${line}" is not approved`, () => {
+    const { dir } = ready();
+    const r = approveText(dir, `# Plan\n\nR-01: a\n${line}\n`);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /^line 4: .*"R-01: title"/m);
+  });
+}
+
+test('a doc without requirements is not approved', () => {
+  const { dir } = ready();
+  const r = approveText(dir, '# Plan\n\nNothing yet.\n');
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /lists no requirements/);
+});
+
+test('a doc that reuses a requirement id is not approved', () => {
+  const { dir } = ready();
+  for (const line of ['R-01: b', '**R-01**: b', '| R-01 | b |']) {
+    const r = approveText(dir, `R-01: a\n${line}\n`);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /^line 2: .*R-01/m);
+  }
+});
+
+test('a rejected doc keeps the earlier approval unusable for the new text', () => {
+  const { dir } = ready();
+  approveText(dir, 'R-01: a\n**R-02**: b\n');
+  const r = importRaw(dir, { requirements: [R('R-01')], tasks: [T('a', ['R-01'])] });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /changed since approval/);
+});
+
+test('prose may mention declared requirements, and other words that look alike', () => {
+  const { dir } = ready();
+  const r = approveText(dir, 'Builds on R-01 and (R-02); see PR-12, R-FIX-3 and the R2 bucket.\r\n\r\n- R-01: a\r\n* R-02 : b\r\n');
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(importRaw(dir, { requirements: [R('R-01'), R('R-02')], tasks: [T('a', ['R-01', 'R-02'])] }).code, 0);
 });

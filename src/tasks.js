@@ -30,11 +30,35 @@ function readDoc(dir, path) {
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 // The line format that skills/idea/SKILL.md prescribes.
-const DOC_REQUIREMENT = /^\s*(?:[-*]\s+)?(R-\d+)\s*:/gm;
+const DECLARED = /^\s*(?:[-*]\s+)?(R-\d+)\s*:/;
+// Anything a reader would take for a requirement id, in any case and with any dash.
+const MENTIONED = /(?<![\p{L}\p{N}])R[-_\u2010-\u2015]\d+/giu;
+const STARTS_WITH_ID = /^(?:\[x\]|[^\p{L}])*R[-_\u2010-\u2015]\d/iu;
+
+/** The ids a doc declares. Rejects a doc that names a requirement any other way: it would be lost silently. */
+function docRequirements(content) {
+  const how = 'write each requirement once, on its own line, as "R-01: title"';
+  const lines = content.toString().split(/\r\n|[\n\r\u2028\u2029]/);
+  const ids = new Set();
+  lines.forEach((line, i) => {
+    const id = line.match(DECLARED)?.[1];
+    if (id && ids.has(id)) reject(`line ${i + 1}: ${id} is declared twice; ${how}`);
+    if (id) ids.add(id);
+    else if (STARTS_WITH_ID.test(line)) reject(`line ${i + 1}: ${line.match(MENTIONED)[0]} is not in the required format; ${how}`);
+  });
+  if (!ids.size) reject(`the doc lists no requirements; ${how}`);
+  lines.forEach((line, i) => {
+    const unknown = (line.match(MENTIONED) ?? []).find((id) => !ids.has(id));
+    if (unknown) reject(`line ${i + 1}: ${unknown} is mentioned but not declared; ${how}`);
+  });
+  return ids;
+}
 
 export function approveDoc(db, path, dir = process.cwd()) {
   const doc = docPath(dir, path);
-  const hash = sha256(readDoc(dir, path));
+  const content = readDoc(dir, path);
+  docRequirements(content);
+  const hash = sha256(content);
   tx(db, () => {
     db.prepare(`INSERT INTO docs VALUES(?, ?)
       ON CONFLICT(path) DO UPDATE SET approved_at = excluded.approved_at`).run(doc, now());
@@ -48,8 +72,7 @@ function checkDoc(db, dir, doc, requirements) {
   const approved = db.prepare('SELECT value FROM meta WHERE key = ?').get(`doc-sha:${doc}`)?.value;
   if (sha256(content) !== approved) reject('doc changed since approval; approve it again');
 
-  const inDoc = new Set([...content.toString().matchAll(DOC_REQUIREMENT)].map((m) => m[1]));
-  if (!inDoc.size) reject(`doc "${doc}" lists no requirements; write each on its own line as "R-01: title"`);
+  const inDoc = docRequirements(content);
   const inPlan = new Set(requirements.map((r) => r.id));
   for (const id of inDoc) if (!inPlan.has(id)) reject(`${id} is in the doc but not in the plan`);
   for (const id of inPlan) if (!inDoc.has(id)) reject(`${id} is not in the doc`);

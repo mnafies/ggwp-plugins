@@ -450,7 +450,8 @@ test('risk path waits for approval, then merges', async () => {
   assert.equal(show(dir, 'src/auth/a.js'), 'a');
 });
 
-for (const file of ['.ggwp/project.json', '.ggwp/.gitignore', '.claude/settings.json', 'src/.claude/x.md']) {
+for (const file of ['.ggwp/project.json', '.ggwp/.gitignore', '.claude/settings.json', 'src/.claude/x.md',
+  '.Claude/settings.json', 'src/.CLAUDE/x.md']) {
   test(`a change to ${file} waits for approval without being configured`, async () => {
     const { dir, db, base } = project({
       'developer:T-01': [work({ [file]: '{"base_branch":"master","test":"true"}\n' })],

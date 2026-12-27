@@ -41,7 +41,8 @@ Turn one approved design doc into tasks. Do not write code.
 8. Run `ggwp import .ggwp/tmp/<slug>.json`. It prints the new task ids. It writes nothing on exit 1; fix what the message names and retry:
    - "is not approved": get the owner's explicit yes, then `ggwp doc approve <path>`. Never approve on your own.
    - "doc changed since approval; approve it again": show the owner what changed in the doc and get an explicit yes, then `ggwp doc approve <path>`.
-   - "lists no requirements", "R is in the doc but not in the plan" or "R is not in the doc": the file must list exactly the doc's `R-01: title` lines. Correct the file. If the doc is wrong, change it with the owner and ask them to approve it again.
+   - "line N: ..." or "lists no requirements": the doc breaks the `R-01: title` format. Fix that line with the owner and ask them to approve the doc again.
+   - "R is in the doc but not in the plan" or "R is not in the doc": the file must list exactly the doc's `R-01: title` lines. Correct the file. If the doc is wrong, change it with the owner and ask them to approve it again.
    - "requirement R has no task": add a task. After a drop, give the replacement a new `key`.
    - "already exists under": the id belongs to another doc; renumber in this doc, then ask the owner to approve it again.
    - "unknown dependency", "depends on dropped task", "dependency cycle", "unknown requirement", or a field message: correct the file.

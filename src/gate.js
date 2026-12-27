@@ -99,7 +99,10 @@ export const isAncestor = (cwd, commit) =>
 
 export const touchesProtected = (files, protectedFiles) => files.filter((f) => protectedFiles.includes(f));
 
-export const touchesRisk = (files, riskGlobs) => files.filter((f) => riskGlobs.some((g) => globMatch(g, f)));
+// Ignores letter case: on macOS `.Claude/` and `.claude/` are the same directory.
+export const touchesRisk = (files, riskGlobs) => files.filter(
+  (f) => riskGlobs.some((g) => globMatch(g.toLowerCase(), f.toLowerCase())),
+);
 
 export function attributionHits(cwd, base) {
   // -z with this format yields subject, message, subject, message, ...
