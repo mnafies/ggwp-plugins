@@ -1,0 +1,12 @@
+{
+  "name": "ggwp-plugins",
+  "description": "ggwp: tracked, gated, parallel Claude workers",
+  "owner": { "name": "mnafies" },
+  "plugins": [
+    {
+      "name": "ggwp",
+      "source": "./",
+      "description": "Turns an approved design doc into tracked tasks, runs Claude workers in parallel git worktrees, and marks a task done only after the project checks pass."
+    }
+  ]
+}

@@ -19,6 +19,15 @@ cd /path/to/your/project
 claude --plugin-dir /path/to/this/repo
 ```
 
+To install it for every project instead:
+
+```bash
+claude plugin install ggwp --marketplace mnafies/ggwp-plugins
+```
+
+Inside a session: `/plugin install ggwp --marketplace mnafies/ggwp-plugins`. Update with
+`claude plugin update ggwp@ggwp-plugins`, remove with `claude plugin uninstall ggwp@ggwp-plugins`.
+
 ## Commands
 
 `/ggwp:setup` → `/ggwp:initiate` → `/ggwp:idea` → `/ggwp:breakdown` → `/ggwp:run`
