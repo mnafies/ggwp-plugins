@@ -1,0 +1,145 @@
+// CLI contract, checked against Claude Code 2.1.355: with --output-format json and --json-schema the
+// structured object is under `structured_output` (`result` holds the same as a string, or the error
+// text when `is_error` is true).
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { loadAgents, loadProject } from './config.js';
+import { killGroup, track, untrack } from './procs.js';
+
+const object = (properties) =>
+  ({ type: 'object', properties, required: Object.keys(properties) });
+const array = (items) => ({ type: 'array', items });
+const string = { type: 'string' };
+const strings = array(string);
+
+const REPORT = object({
+  done: strings,
+  not_done: strings,
+  deviations: strings,
+  discovered: array(object({ title: string, description: string })),
+  needs_help: { type: ['string', 'null'] },
+  test_files: strings,
+});
+const REVIEW = object({
+  findings: array(object({ severity: { type: 'string', enum: ['critical', 'note'] }, file: string, summary: string })),
+});
+
+const WRITE_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write',
+  'Bash(git add *)', 'Bash(git commit *)', 'Bash(git status*)', 'Bash(git diff*)', 'Bash(git log*)'];
+const READ_TOOLS = ['Read', 'Glob', 'Grep', 'Bash(git diff*)', 'Bash(git log*)'];
+const DENIED_TOOLS = ['Bash(git push*)', 'Bash(kubectl*)', 'WebFetch', 'WebSearch'];
+
+function allowedTools(role, project) {
+  if (role === 'reviewer') return READ_TOOLS;
+  const commands = ['install', 'build', 'lint', 'test'].map((k) => project[k]).filter((c) => c?.trim());
+  return [...WRITE_TOOLS, ...commands.flatMap((c) => [`Bash(${c} *)`, `Bash(${c})`])];
+}
+
+const schemaFor = (role) => (role === 'reviewer' ? REVIEW : REPORT);
+
+export function workerArgs(role, { model, prompt, systemPrompt, project }) {
+  return [
+    '-p', prompt,
+    '--model', model,
+    '--output-format', 'json',
+    '--json-schema', JSON.stringify(schemaFor(role)),
+    // Clean run: none of the owner's user settings, plugins, hooks or MCP servers.
+    '--setting-sources', 'project',
+    '--strict-mcp-config',
+    '--permission-mode', 'acceptEdits',
+    '--permission-prompts', 'none',
+    '--append-system-prompt', systemPrompt,
+    '--allowedTools', allowedTools(role, project).join(' '),
+    '--disallowedTools', DENIED_TOOLS.join(' '),
+  ];
+}
+
+/** Just enough of JSON Schema for the two schemas above: the CLI's output is not trusted. */
+function matches(value, { type, properties, required, items, enum: values }) {
+  if (values && !values.includes(value)) return false;
+  if (type === 'array') return Array.isArray(value) && value.every((v) => matches(v, items));
+  if (type === 'object') {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      && required.every((k) => matches(value[k], properties[k]));
+  }
+  return [type].flat().includes(value === null ? 'null' : typeof value);
+}
+
+const rolePrompt = (role) =>
+  readFileSync(new URL(`../agents/${role}.md`, import.meta.url), 'utf8')
+    .replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+
+const failure = (message) => ({ kind: 'error', message });
+const brief = (text) => String(text).trim().slice(0, 200);
+
+function toResult(role, { code, signal, stdout, stderr }) {
+  let out;
+  try {
+    out = JSON.parse(stdout);
+  } catch {
+    // reported below
+  }
+  if (code !== 0 || out?.is_error) {
+    const status = code === 0 ? 'claude error' : `exit ${code ?? signal}`;
+    return failure(`${status}: ${brief(out?.result || stderr || out?.subtype || stdout)}`);
+  }
+  if (!out) return failure(`unreadable output: ${brief(stdout || stderr)}`);
+  const data = out.structured_output;
+  if (!matches(data, schemaFor(role))) {
+    return failure(`unexpected structured output: ${brief(JSON.stringify(data) ?? out.result ?? 'none')}`);
+  }
+  return role === 'reviewer' ? { kind: 'review', findings: data.findings } : { kind: 'report', report: data };
+}
+
+function launch(role, { task, cwd, projectDir, prompt }) {
+  const agents = loadAgents(projectDir);
+  const args = workerArgs(role, {
+    model: agents[role].model, prompt, systemPrompt: rolePrompt(role), project: loadProject(projectDir),
+  });
+  // detached: the worker leads its own process group, so a timeout can kill its children too.
+  const child = spawn(process.env.GGWP_CLAUDE_BIN || 'claude', args, {
+    cwd,
+    env: { ...process.env, GGWP_WORKER: '1', GGWP_ROLE: role, GGWP_TASK: String(task.id) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: true,
+  });
+  track(child.pid);
+
+  const done = new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    child.stdout?.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    child.stderr?.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    // Node fires a delay above 2^31-1 ms immediately.
+    const timer = setTimeout(() => {
+      // After an exit only a leftover grandchild can still hold the pipes: keep the worker's result.
+      if (child.exitCode === null && child.signalCode === null) {
+        timedOut = true;
+        killGroup(child.pid);
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, Math.min(agents.limits.timeout_minutes * 60_000, 2 ** 31 - 1));
+    const finish = (result) => {
+      clearTimeout(timer);
+      untrack(child.pid);
+      resolve(result);
+    };
+    child.on('error', (err) => finish(failure(brief(err.message))));
+    child.on('exit', () => untrack(child.pid));
+    // 'close', not 'exit': the output is only complete once the pipes are.
+    child.on('close', (code, signal) =>
+      finish(timedOut ? failure('timeout') : toResult(role, { code, signal, stdout, stderr })));
+  });
+  return { pid: child.pid, done };
+}
+
+/** Starts one headless worker. `done` never rejects: every failure is a `{kind: 'error'}` result. */
+export function startWorker(role, options) {
+  try {
+    return launch(role, options);
+  } catch (err) {
+    return { pid: undefined, done: Promise.resolve(failure(brief(err.message))) };
+  }
+}

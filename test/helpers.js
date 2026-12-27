@@ -7,6 +7,7 @@ import { openDb } from '../src/db.js';
 import { move } from '../src/tasks.js';
 
 const BIN = fileURLToPath(new URL('../bin/ggwp', import.meta.url));
+const STUB = fileURLToPath(new URL('./stub-claude.js', import.meta.url));
 const TEST_COMMANDS = { pass: 'true', fail: 'false', none: '' };
 const worker = { agent: 'claude', model: 'opus' };
 const AGENTS = {
@@ -53,6 +54,15 @@ export function tmpProject({ tests = 'pass' } = {}) {
 export function writeAgents(dir, partial) {
   const path = join(dir, '.ggwp/agents.json');
   writeJson(path, { ...JSON.parse(readFileSync(path, 'utf8')), ...partial });
+}
+
+/** Writes a fresh stub-claude plan; returns the env vars that make workers play it. */
+export function stubPlan(dir, plan) {
+  const path = join(dir, '.ggwp/tmp/stub-plan.json');
+  mkdirSync(dirname(path), { recursive: true });
+  writeJson(path, plan);
+  rmSync(`${path}.used`, { force: true });
+  return { GGWP_CLAUDE_BIN: STUB, GGWP_STUB_PLAN: path };
 }
 
 export function ggwp(dir, ...args) {
