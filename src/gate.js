@@ -34,6 +34,7 @@ export async function runChecks(projectDir, cwd, label) {
         return { ok: false, failed, logPath, infra: kind === 'infrastructure' };
       }
     }
+    writeSync(log, '== passed\n');
     return { ok: true, failed: null, logPath, infra: false };
   } finally {
     closeSync(log);

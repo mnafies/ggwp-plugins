@@ -1,5 +1,5 @@
 // What the panel gets: `overview` for the project of the focused workspace, cut to what it draws.
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadAgents } from '../src/config.js';
 import { openDb } from '../src/db.js';
@@ -26,6 +26,28 @@ const short = ({ id, title, status, attempts, needs_you, reason }) => ({
   note: (needs_you ?? (status === 'blocked' ? reason : null))?.slice(0, 300) ?? null,
 });
 
+/** The check the task is in, from its log: a quiet `npm test` of ten minutes must not look like nothing. */
+export function currentCheck(path, { id, since }) {
+  const logs = join(path, '.ggwp/logs');
+  const name = existsSync(logs) && readdirSync(logs)
+    .filter((f) => f.endsWith('.log') && (f.startsWith(`${id}-2`) || f.startsWith(`check-${id}-2`)))
+    .sort((a, b) => stamp(a).localeCompare(stamp(b))).at(-1);
+  if (!name) return null;
+  const started = Date.parse(stamp(name).replace(/T(\d+)-(\d+)-/, 'T$1:$2:'));
+  if (since && started < Date.parse(since)) return null; // of an earlier attempt
+  const lines = readFileSync(join(logs, name), 'utf8').replace(/\x1b\[[\d;]*[A-Za-z]/g, '').split(/[\r\n]+/).filter((l) => l.trim());
+  const step = lines.findLast((l) => /^== (install|build|lint|test): /.test(l))?.match(/^== (\w+)/)[1] ?? null;
+  const last = lines.at(-1) ?? '';
+  if (/^== (passed|\w+ failed)/.test(last)) return null;
+  return {
+    step, started,
+    // Tools end lines with long absolute paths that say nothing here.
+    line: last.replace(/ \(\/[^)]*\)$/, '').trim().slice(0, 160),
+    written: Math.round(statSync(join(logs, name)).mtimeMs),
+  };
+}
+const stamp = (file) => file.slice(file.search(/\d{4}-\d\d-\d\dT/), -'.log'.length);
+
 /** Never throws: a broken project is something to show, too. */
 export function readView(workspace) {
   if (!workspace) return { kind: 'none' };
@@ -34,9 +56,11 @@ export function readView(workspace) {
   try {
     const db = openDb(path);
     try {
-      const { columns, needs_you, dropped, ...rest } = overview(db, loadAgents(path).limits);
+      const { columns, needs_you, dropped, working, recent, ...rest } = overview(db, loadAgents(path).limits);
       return {
         kind: 'ok', ...head, ...rest, dropped,
+        working: working.map((w) => ({ ...w, check: w.role === 'reviewer' ? null : currentCheck(path, w) })),
+        recent: recent.map((e) => ({ ...e, detail: e.detail?.slice(0, 200) ?? null })),
         needs_you: needs_you.slice(0, 50).map((n) => ({ id: n.id, reason: String(n.reason ?? '').slice(0, 300) })),
         columns: Object.fromEntries(Object.entries(columns)
           .map(([status, tasks]) => [status, { count: tasks.length, tasks: tasks.slice(-100).map(short) }])),

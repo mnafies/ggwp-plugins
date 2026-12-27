@@ -64,6 +64,19 @@ function usage(runs) {
   };
 }
 
+/** The unfinished task that holds back the most others. */
+function bottleneck(tasks, deps) {
+  const status = new Map(tasks.map((t) => [t.id, t.status]));
+  const held = {};
+  for (const { task_id, depends_on } of deps) {
+    if (status.get(task_id) === 'backlog' && status.has(depends_on) && status.get(depends_on) !== 'done') {
+      held[depends_on] = (held[depends_on] ?? 0) + 1;
+    }
+  }
+  const [id, count] = Object.entries(held).sort((a, b) => b[1] - a[1])[0] ?? [];
+  return id ? { id, tasks: count } : null;
+}
+
 /** Everything a monitor shows: `status` plus progress, time left, live workers and usage. */
 export function overview(db, { parallel }, now = Date.now()) {
   const current = status(db);
@@ -102,6 +115,7 @@ export function overview(db, { parallel }, now = Date.now()) {
 
   const done = tasks.filter((t) => t.status === 'done').length;
   const share = tasks.reduce((total, t) => total + SHARE[t.status], 0);
+  const percent = tasks.length ? (share / tasks.length) * 100 : 0;
   const quota = db.prepare("SELECT value FROM meta WHERE key = 'quota'").get()?.value;
   return {
     ...current,
@@ -109,12 +123,16 @@ export function overview(db, { parallel }, now = Date.now()) {
     workers: { running: working.length, limit: parallel },
     dropped: current.columns.dropped.length,
     progress: {
-      percent: tasks.length ? Math.floor((share / tasks.length) * 100) : 0,
+      // In a big plan the first steps are fractions of a percent, and must not look like standstill.
+      percent: percent < 10 ? Math.floor(percent * 10) / 10 : Math.floor(percent),
       done,
       total: tasks.length,
       ...timeLeft(tasks, deps, spent, parallel),
     },
     working,
+    waiting_on: bottleneck(tasks, deps),
+    recent: db.prepare(`SELECT task_id, at, kind, CASE kind WHEN 'report' THEN NULL ELSE detail END AS detail
+      FROM events WHERE task_id IS NOT NULL ORDER BY id DESC LIMIT 8`).all().map((e) => ({ ...e })),
     usage: usage(runs),
     quota: quota ? JSON.parse(quota) : null,
   };

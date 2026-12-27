@@ -7,7 +7,7 @@ const LOCATE_EVERY = 10;
 function statusBar(view) {
   if (view.kind !== 'ok' || !view.progress.total) return { visible: false };
   const waiting = view.needs_you.length;
-  const parts = [`ggwp ${view.progress.percent}%`];
+  const parts = [`ggwp ${view.progress.percent.toLocaleString('id-ID')}%`];
   if (view.workers.running) parts.push(`${view.workers.running} jalan`);
   if (waiting) parts.push(`${waiting} butuh kamu`);
   return {

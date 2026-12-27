@@ -11,6 +11,7 @@ type Usage = {
 type Working = {
   id: string; title: string; status: string; attempts: number; role: string | null; model: string | null
   activity: string | null; since: string | null; usage: Usage
+  check: { step: string | null; started: number; line: string; written: number } | null
 }
 type Column = { count: number; tasks: { id: string; title: string; attempts: number; note: string | null }[] }
 type View =
@@ -21,6 +22,8 @@ type View =
       progress: { percent: number; done: number; total: number; eta_ms: number | null; eta_basis: number }
       coverage: { total: number; with_task: number; proven: number }
       workers: { running: number; limit: number }; working: Working[]; dropped: number
+      waiting_on: { id: string; tasks: number } | null
+      recent: { task_id: string; at: string; kind: string; detail: string | null }[]
       needs_you: { id: string; reason: string }[]; columns: Record<string, Column>; usage: Usage
       quota: { at: string; windows: Record<string, { utilization: number; resetsAt: number }> } | null
     }
@@ -34,6 +37,12 @@ const ROLES: Record<string, string> = { developer: 'Developer', 'test-writer': '
 // Without a worker the program itself is busy with the task.
 const STAGES: Record<string, string> = {
   in_progress: 'Menyiapkan agent', testing: 'Menjalankan pengecekan proyek', review: 'Menggabungkan ke branch'
+}
+const STEPS: Record<string, string> = { install: 'pasang dependency', build: 'build', lint: 'lint', test: 'test' }
+const EVENTS: Record<string, string> = {
+  todo: 'siap dikerjakan', in_progress: 'mulai dikerjakan', testing: 'masuk pengecekan', review: 'masuk review',
+  done: 'selesai', blocked: 'macet', dropped: 'dibatalkan', report: 'agent melapor', 'checks-passed': 'pengecekan lolos',
+  'tests-written': 'test penerimaan ditulis', waiting: 'menunggu kamu', 'review-notes': 'catatan review', error: 'error'
 }
 const WINDOWS: Record<string, string> = { five_hour: 'Kuota 5 jam', seven_day: 'Kuota mingguan' }
 
@@ -89,8 +98,9 @@ function Summary({ v }: { v: Ok }) {
         <Heading level={2}>{v.project}</Heading>
         <Badge tone={tone}>{label}</Badge>
       </Row>
-      <Progress label={`${percent}% · ${done} dari ${total} task selesai`} value={percent} />
+      <Progress label={`${percent.toLocaleString('id-ID')}% · ${done} dari ${total} task selesai`} value={percent} />
       {left && <Text size="sm">{left}</Text>}
+      {v.waiting_on && <Text size="sm">{v.waiting_on.tasks} task menunggu {v.waiting_on.id} selesai</Text>}
       <Text size="xs" muted>
         Requirement terbukti {v.coverage.proven}/{v.coverage.total} · agent {v.workers.running}/{v.workers.limit}
         {v.branch ? ` · ${v.branch}` : ''}
@@ -99,15 +109,45 @@ function Summary({ v }: { v: Ok }) {
   )
 }
 
+function doing(w: Working) {
+  if (w.role) return w.activity ?? 'Memulai'
+  if (w.status === 'in_progress' && !w.usage.runs) return 'Agent bekerja. Aksinya tercatat mulai ggwp 0.2.0.'
+  return STAGES[w.status] ?? w.status
+}
+
+function Recent({ v }: { v: Ok }) {
+  return (
+    <Collapsible title="Aktivitas terakhir" defaultOpen>
+      <Stack gap="xs">
+        {v.recent.map((e, i) => (
+          <Text key={i} size="xs" muted={e.kind !== 'blocked' && e.kind !== 'done'}>
+            <RelativeTime at={Date.parse(e.at)} format="short" muted />
+            {` · ${e.task_id} ${EVENTS[e.kind] ?? e.kind}`}
+            {e.detail && ['blocked', 'error', 'waiting', 'in_progress'].includes(e.kind) ? `: ${e.detail}` : ''}
+          </Text>
+        ))}
+      </Stack>
+    </Collapsible>
+  )
+}
+
 function Worker({ w }: { w: Working }) {
   const used = [names(w.usage.skills) && `Skill: ${names(w.usage.skills)}`, names(w.usage.mcp) && `MCP: ${names(w.usage.mcp)}`]
   return (
     <Card title={`${w.id} · ${w.title}`} description={w.role ? `${ROLES[w.role] ?? w.role} · ${w.model ?? 'memulai'}` : undefined}>
       <Stack gap="xs">
-        <Text size="sm">{w.role ? w.activity ?? 'Memulai' : STAGES[w.status] ?? w.status}</Text>
+        <Text size="sm">{doing(w)}</Text>
+        {w.check && (
+          <Text size="xs" muted>
+            {`Pengecekan${w.check.step ? ` (${STEPS[w.check.step]})` : ''} sejak `}
+            <RelativeTime at={w.check.started} format="short" muted />
+            {w.check.line ? ` · ${w.check.line} · ` : ' · '}
+            <RelativeTime at={w.check.written} format="short" muted />
+          </Text>
+        )}
         <Text size="xs" muted>
           {w.since ? <RelativeTime at={Date.parse(w.since)} format="duration" muted /> : '-'}
-          {` · ${actions(w.usage)} aksi · ${tokens(processed(w.usage))} token diproses`}
+          {w.usage.runs ? ` · ${actions(w.usage)} aksi · ${tokens(processed(w.usage))} token diproses` : ''}
           {w.attempts ? ` · percobaan ke-${w.attempts + 1}` : ''}
         </Text>
         {used.filter(Boolean).map((line) => <Text key={String(line)} size="xs" muted>{line}</Text>)}
@@ -216,6 +256,7 @@ export default function Panel() {
       {v.progress.total || v.dropped || v.columns.backlog.count
         ? <Tasks v={v} />
         : <Text size="sm" muted>Kartu muncul setelah /ggwp:breakdown atau /ggwp:fix.</Text>}
+      {v.recent.length ? <Recent v={v} /> : null}
       <UsageSection v={v} />
     </Stack>
   )

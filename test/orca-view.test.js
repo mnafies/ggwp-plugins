@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { pickWorkspace, readView } from '../orca/view.js';
+import { currentCheck, pickWorkspace, readView } from '../orca/view.js';
 import { block } from '../src/tasks.js';
 import { R, T, importFile, ready } from './helpers.js';
 
@@ -43,4 +43,23 @@ test('no project and a broken project are shown, not thrown', () => {
   const v = readView(workspace('w', dir));
   assert.equal(v.kind, 'error');
   assert.match(v.message, /agents\.json/);
+});
+
+test('a running check shows its step and last line; an ended or earlier one does not', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ggwp '));
+  mkdirSync(join(dir, '.ggwp/logs'), { recursive: true });
+  const log = (name, text) => writeFileSync(join(dir, '.ggwp/logs', name), text);
+  const task = { id: 'T-01', since: '2026-01-01T10:00:00.000Z' };
+  assert.equal(currentCheck(dir, task), null);
+  log('T-01-2026-01-01T09-00-00.000Z.log', '== test: old\nold\n');
+  log('T-010-2026-01-01T11-00-00.000Z.log', '== test: other task\n');
+  assert.equal(currentCheck(dir, task), null);
+  log('check-T-01-2026-01-01T10-05-00.000Z.log', '== lint: l\nfine\n== test: t\n\x1b[32m  Running a.rs (/very/long path/a)\x1b[0m\n\n');
+  const { step, started, line } = currentCheck(dir, task);
+  assert.deepEqual([step, started, line], ['test', Date.parse('2026-01-01T10:05:00Z'), 'Running a.rs']);
+  for (const end of ['== passed', '== test failed: exit 1']) {
+    log('T-01-2026-01-01T10-06-00.000Z.log', `== test: t\nx\n${end}\n`);
+    assert.equal(currentCheck(dir, task), null);
+  }
+  rmSync(dir, { recursive: true });
 });

@@ -93,6 +93,17 @@ test('time left comes from finished tasks, and leaves out time spent waiting for
   assert.deepEqual([eta_ms, eta_basis], [15 * MINUTE, 1]); // three tasks of 10 minutes on two slots
 });
 
+test('a small step in a big plan is visible, and so is what holds the rest back', () => {
+  const { db } = project([T('a', ['R-01']), ...[...Array(9).keys()].map((n) => T(`b${n}`, ['R-01'], ['a']))]);
+  history(db, 'T-01', [['in_progress', 0]]);
+  const { progress, waiting_on, recent } = overview(db, LIMITS);
+  assert.equal(progress.percent, 3);
+  assert.deepEqual(waiting_on, { id: 'T-01', tasks: 9 });
+  assert.deepEqual(recent.map((e) => [e.task_id, e.kind]), [['T-01', 'in_progress']]);
+  history(db, 'T-01', [['done', 1]]);
+  assert.equal(overview(db, LIMITS).waiting_on, null);
+});
+
 test('time left is never less than the longest chain of dependencies', () => {
   const { db } = project([T('a', ['R-01']), T('b', ['R-01']), T('c', ['R-01'], ['b']), T('d', ['R-01'], ['c'])]);
   history(db, 'T-01', [['in_progress', 0], ['done', 10]]);

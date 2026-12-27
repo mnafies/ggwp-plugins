@@ -14,7 +14,7 @@ const columns = {
 const base = {
   kind: 'ok', project: 'toko-online', branch: 'main', complete: false, scheduler_running: true, dropped: 0,
   coverage: { total: 6, with_task: 6, proven: 2 }, workers: { running: 0, limit: 3 }, working: [], needs_you: [],
-  progress: { percent: 0, done: 0, total: 0, eta_ms: 0, eta_basis: 0 }, columns, quota: null,
+  progress: { percent: 0, done: 0, total: 0, eta_ms: 0, eta_basis: 0 }, columns, quota: null, waiting_on: null, recent: [],
   usage: { ...usage, runs: 0, cost_usd: 0, tools: {} }
 }
 const shows = (view: object) => ({ requests: { view: () => ({ ...base, ...view }) } })
@@ -28,10 +28,13 @@ export default defineCheck({
     workers: { running: 2, limit: 3 },
     working: [
       { id: 'T-04', title: 'Keranjang', status: 'in_progress', attempts: 1, role: 'developer', model: 'claude-opus-5-6',
-        activity: 'Edit src/cart.ts', since: '2026-12-27T15:00:00Z', usage: { ...usage, skills: { tdd: 1 }, mcp: { github: 2 } } },
+        activity: 'Edit src/cart.ts', since: '2026-12-27T15:00:00Z', usage: { ...usage, skills: { tdd: 1 }, mcp: { github: 2 } }, check: null },
       { id: 'T-05', title: 'Login', status: 'testing', attempts: 0, role: null, model: null, activity: null,
-        since: '2026-12-27T15:04:00Z', usage }
+        since: '2026-12-27T15:04:00Z', usage,
+        check: { step: 'test', started: 1_798_388_000_000, line: 'Running tests/a.rs', written: 1_798_388_100_000 } }
     ],
+    waiting_on: { id: 'T-04', tasks: 56 },
+    recent: [{ task_id: 'T-04', at: '2026-12-27T15:00:00Z', kind: 'blocked', detail: 'no disk space' }, { task_id: 'T-01', at: '2026-12-27T14:00:00Z', kind: 'done', detail: null }],
     needs_you: [{ id: 'T-07', reason: 'risk approval' }],
     columns: {
       ...columns, in_progress: column({ id: 'T-04', title: 'Keranjang', attempts: 1 }), testing: column({ id: 'T-05', title: 'Login' }),
