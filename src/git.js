@@ -1,0 +1,84 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** Runs git and returns its result; any exit status not listed in `ok` throws with git's stderr. */
+function run(cwd, args, ok = [0]) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) throw r.error;
+  if (!ok.includes(r.status)) {
+    throw new Error(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim() || r.signal}`);
+  }
+  return r;
+}
+
+const paths = (projectDir, taskId) => ({
+  dir: join(projectDir, '.ggwp/worktrees', taskId),
+  branch: `ggwp/${taskId}`,
+});
+
+const branchExists = (cwd, branch) =>
+  run(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], [0, 1]).status === 0;
+
+function isWorktree(projectDir, dir) {
+  if (!existsSync(dir)) return false;
+  // git lists resolved paths.
+  const line = `worktree ${realpathSync(dir)}`;
+  return run(projectDir, ['worktree', 'list', '--porcelain', '-z']).stdout.split('\0').includes(line);
+}
+
+export function createWorktree(projectDir, taskId, base) {
+  const { dir, branch } = paths(projectDir, taskId);
+  run(projectDir, ['worktree', 'prune']);
+  if (!isWorktree(projectDir, dir)) {
+    // An existing branch holds earlier work: attach it as it is, never reset it.
+    const from = branchExists(projectDir, branch) ? [dir, branch] : ['-b', branch, dir, base];
+    run(projectDir, ['worktree', 'add', ...from]);
+  }
+  return { dir, branch };
+}
+
+export function removeWorktree(projectDir, taskId) {
+  const { dir, branch } = paths(projectDir, taskId);
+  run(projectDir, ['worktree', 'prune']);
+  if (isWorktree(projectDir, dir)) run(projectDir, ['worktree', 'remove', '--force', dir]);
+  if (branchExists(projectDir, branch)) run(projectDir, ['branch', '-D', branch]);
+}
+
+export const hasNewCommits = (cwd, base) =>
+  Number(run(cwd, ['rev-list', '--count', '--end-of-options', `${base}..HEAD`, '--']).stdout) > 0;
+
+export function mergeBaseIn(cwd, base) {
+  const fallback = { 'user.name': 'ggwp', 'user.email': 'ggwp@localhost' };
+  const identity = Object.entries(fallback).flatMap(([key, value]) =>
+    run(cwd, ['config', key], [0, 1]).status === 0 ? [] : ['-c', `${key}=${value}`]);
+  const merging = () => run(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], [0, 1]).status === 0;
+  const wasMerging = merging();
+
+  // --ff: the owner's merge.ff=only would refuse every merge of a diverged base.
+  const args = [...identity, 'merge', '--ff', '--no-edit', base];
+  const r = run(cwd, args, [0, 1, 2, 128]);
+  if (r.status === 0) return 'ok';
+
+  // A merge that was already in progress is not ours to abort.
+  const conflict = !wasMerging && run(cwd, ['diff', '--name-only', '--diff-filter=U']).stdout !== '';
+  if (!wasMerging && merging()) run(cwd, ['merge', '--abort']);
+  if (conflict) return 'conflict';
+  throw new Error(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
+}
+
+export function checkoutState(projectDir, base) {
+  // Exit 1 is a detached HEAD.
+  const head = run(projectDir, ['symbolic-ref', '-q', 'HEAD'], [0, 1]).stdout.trim();
+  if (head !== `refs/heads/${base}`) return 'wrong-branch';
+  // Explicit flag: status.showUntrackedFiles=no must not hide the owner's new files.
+  const status = run(projectDir, ['status', '--porcelain', '--untracked-files=normal']).stdout;
+  return status === '' ? 'clean' : 'dirty';
+}
+
+/** Moves whatever is checked out in projectDir: call checkoutState first. */
+export function fastForward(projectDir, branch) {
+  // Ignored files are overwritten by default, and autostash would rewrite uncommitted work.
+  const args = ['merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', branch];
+  return run(projectDir, args, [0, 1, 2, 128]).status === 0;
+}
