@@ -203,3 +203,57 @@ test('no cli path reaches done', () => {
   assert.equal(ggwp(dir, 'move', 'T-01', 'done').code, 2);
   assert.equal(task(db).status, 'review');
 });
+
+test('rework invalidates an earlier risk approval', () => {
+  const { dir, db } = setup();
+  toInProgress(db, 'T-01');
+  const approve = () => db.exec('UPDATE tasks SET risk_approved = 1');
+  approve();
+  fail(db, 'T-01', 'tests');
+  assert.equal(task(db).risk_approved, 0, 'fail');
+  approve();
+  requeue(db, 'T-01', 'merge conflict');
+  assert.equal(task(db).risk_approved, 0, 'requeue');
+  block(db, 'T-01', 'needs help');
+  approve();
+  ok(dir, 'decide', 'T-01', 'redirect', '--note', 'x');
+  assert.equal(task(db).risk_approved, 0, 'redirect');
+});
+
+test('approve-risk is refused when no risk approval is pending', () => {
+  const { dir, db } = setup();
+  for (const pending of [null, 'requirement changed', 'merge deferred: dirty checkout']) {
+    db.prepare("UPDATE tasks SET status = 'review', needs_you = ?").run(pending);
+    const r = ggwp(dir, 'decide', 'T-01', 'approve-risk');
+    assert.equal(r.code, 1, String(pending));
+    assert.match(r.stderr, /no risk approval is pending/);
+    assert.deepEqual([task(db).risk_approved, task(db).needs_you], [0, pending]);
+  }
+});
+
+test('keep on a dropped dependency removes it, so the task can be promoted', () => {
+  const { dir, db } = setup([T('a', ['R-01']), T('b', ['R-01']), T('c', ['R-01'], ['a', 'b'])]);
+  ok(dir, 'decide', 'T-01', 'drop', '--reason', 'x');
+  promote(db);
+  assert.equal(task(db, 'T-03').needs_you, 'dependency dropped');
+  ok(dir, 'decide', 'T-03', 'keep');
+  assert.deepEqual(db.prepare('SELECT depends_on FROM task_deps').all().map((d) => d.depends_on), ['T-02']);
+  assert.deepEqual(promote(db), []);
+  assert.equal(task(db, 'T-03').needs_you, null);
+  for (const to of ['in_progress', 'testing', 'review', 'done']) move(db, 'T-02', to);
+  assert.deepEqual(promote(db), ['T-03']);
+  assert.equal(task(db, 'T-03').needs_you, null);
+});
+
+test('keep is refused on scheduler waiting states', () => {
+  const { dir, db } = setup();
+  for (const [pending, action] of [['risk approval', /approve-risk/],
+    ['merge deferred: dirty checkout', /clean checkout/]]) {
+    db.prepare("UPDATE tasks SET status = 'review', needs_you = ?, triage = 1").run(pending);
+    const r = ggwp(dir, 'decide', 'T-01', 'keep');
+    assert.equal(r.code, 1, pending);
+    assert.match(r.stderr, action);
+    assert.deepEqual([task(db).needs_you, task(db).triage], [pending, 1]);
+    assert.deepEqual(events(db), []);
+  }
+});

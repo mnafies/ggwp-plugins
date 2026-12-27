@@ -219,7 +219,8 @@ export function fail(db, id, detail, logPath, retries = 3) {
   return tx(db, () => {
     const attempts = workingTask(db, id).attempts + 1;
     const to = attempts >= retries ? 'blocked' : 'in_progress';
-    setStatus(db, id, to, { detail, logPath }, to === 'blocked' ? { attempts, reason: detail } : { attempts });
+    const rework = { attempts, risk_approved: 0 };
+    setStatus(db, id, to, { detail, logPath }, to === 'blocked' ? { ...rework, reason: detail } : rework);
     return to;
   });
 }
@@ -227,7 +228,7 @@ export function fail(db, id, detail, logPath, retries = 3) {
 export function requeue(db, id, note) {
   tx(db, () => {
     workingTask(db, id);
-    setStatus(db, id, 'in_progress', { detail: note }, { note });
+    setStatus(db, id, 'in_progress', { detail: note }, { note, risk_approved: 0 });
   });
 }
 
@@ -258,7 +259,7 @@ export function redirect(db, id, note) {
   tx(db, () => {
     const { status: from } = getTask(db, id);
     if (from !== 'blocked') throw new TransitionError(`${id}: only a blocked task can be redirected (${from})`);
-    transition(db, id, 'todo', { detail: note }, { note, reason: null, attempts: 0 });
+    transition(db, id, 'todo', { detail: note }, { note, reason: null, attempts: 0, risk_approved: 0 });
   });
 }
 
@@ -269,8 +270,7 @@ export function drop(db, id, reason) {
 /** needs_you stays: the scheduler uses it to tell a waiting task from a dead one. */
 export function approveRisk(db, id) {
   tx(db, () => {
-    const { status: from } = getTask(db, id);
-    if (TERMINAL.includes(from)) throw new TransitionError(`${id}: already ${from}`);
+    if (getTask(db, id).needs_you !== 'risk approval') reject(`${id}: no risk approval is pending`);
     update(db, id, { risk_approved: 1 });
     record(db, id, 'approve-risk');
   });
@@ -279,7 +279,17 @@ export function approveRisk(db, id) {
 /** Accepts a task id, or a requirement id whose text changed. */
 export function keep(db, id) {
   tx(db, () => {
-    if (db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(id)) {
+    const task = db.prepare('SELECT needs_you FROM tasks WHERE id = ?').get(id);
+    if (task) {
+      // Scheduler waiting states: clearing the marker would make the task look dead.
+      if (task.needs_you === 'risk approval') reject(`${id}: waiting for risk approval; use approve-risk`);
+      if (task.needs_you?.startsWith('merge deferred')) {
+        reject(`${id}: merge deferred; run the scheduler again with a clean checkout`);
+      }
+      if (task.needs_you === 'dependency dropped') {
+        db.prepare(`DELETE FROM task_deps WHERE task_id = ?
+          AND depends_on IN (SELECT id FROM tasks WHERE status = 'dropped')`).run(id);
+      }
       update(db, id, { needs_you: null, triage: 0 });
       record(db, id, 'keep');
     } else if (!db.prepare('UPDATE requirements SET stale = 0 WHERE id = ?').run(id).changes) {
