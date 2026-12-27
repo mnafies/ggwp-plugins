@@ -1,6 +1,6 @@
-// CLI contract, checked against Claude Code 2.1.355: with --output-format json and --json-schema the
-// structured object is under `structured_output` (`result` holds the same as a string, or the error
-// text when `is_error` is true).
+// CLI contract, checked against Claude Code 2.1.358: --output-format stream-json (needs --verbose) prints one
+// JSON event per line. The last, `type: "result"`, has the --json-schema object under `structured_output`
+// (`result` holds the same as a string, or the error text when `is_error` is true).
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { delimiter, resolve as resolvePath } from 'node:path';
@@ -49,7 +49,8 @@ export function workerArgs(role, { model, prompt, systemPrompt, project, addDirs
   return [
     '-p', prompt,
     '--model', model,
-    '--output-format', 'json',
+    '--output-format', 'stream-json',
+    '--verbose',
     '--json-schema', JSON.stringify(schemaFor(role)),
     // Clean run: none of the owner's user settings, plugins, hooks or MCP servers.
     '--setting-sources', 'project',
@@ -84,13 +85,32 @@ const rolePrompt = (role) =>
 const failure = (message) => ({ kind: 'error', message });
 const brief = (text) => String(text).trim().slice(0, 200);
 
-function toResult(role, { code, signal, stdout, stderr }) {
-  let out;
-  try {
-    out = JSON.parse(stdout);
-  } catch {
-    // reported below
-  }
+/** Calls `onEvent` for each JSON line; `rest` keeps the end of what was not an event, for the error text. */
+function eventReader(onEvent) {
+  let line = '';
+  const reader = {
+    rest: '',
+    write(text) {
+      const lines = (line + text).split('\n');
+      line = lines.pop();
+      lines.forEach(reader.read);
+    },
+    end: () => reader.read(line),
+    read(text) {
+      let event;
+      try {
+        event = JSON.parse(text);
+      } catch {
+        // not an event
+      }
+      if (typeof event?.type === 'string') onEvent(event);
+      else reader.rest = `${reader.rest}${text}\n`.slice(-2000);
+    },
+  };
+  return reader;
+}
+
+function toResult(role, { code, signal, out, stdout, stderr }) {
   if (code !== 0 || out?.is_error) {
     const status = code === 0 ? 'claude error' : `exit ${code ?? signal}`;
     return failure(`${status}: ${brief(out?.result || stderr || out?.subtype || stdout)}`);
@@ -103,7 +123,7 @@ function toResult(role, { code, signal, stdout, stderr }) {
   return role === 'reviewer' ? { kind: 'review', findings: data.findings } : { kind: 'report', report: data };
 }
 
-function launch(role, { task, cwd, projectDir, prompt, addDirs }) {
+function launch(role, { task, cwd, projectDir, prompt, addDirs, onEvent }) {
   const agents = loadAgents(projectDir);
   const args = workerArgs(role, {
     model: agents[role].model, prompt, systemPrompt: rolePrompt(role), project: loadProject(projectDir), addDirs,
@@ -125,10 +145,14 @@ function launch(role, { task, cwd, projectDir, prompt, addDirs }) {
   track(child.pid);
 
   const done = new Promise((resolve) => {
-    let stdout = '';
+    let out;
+    const events = eventReader((event) => {
+      if (event.type === 'result') out = event;
+      onEvent?.(event);
+    });
     let stderr = '';
     let timedOut = false;
-    child.stdout?.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    child.stdout?.setEncoding('utf8').on('data', events.write);
     child.stderr?.setEncoding('utf8').on('data', (d) => { stderr += d; });
     // Node fires a delay above 2^31-1 ms immediately.
     const timer = setTimeout(() => {
@@ -151,13 +175,15 @@ function launch(role, { task, cwd, projectDir, prompt, addDirs }) {
       untrack(child.pid);
     });
     // 'close', not 'exit': the output is only complete once the pipes are.
-    child.on('close', (code, signal) =>
-      finish(timedOut ? failure('timeout') : toResult(role, { code, signal, stdout, stderr })));
+    child.on('close', (code, signal) => {
+      events.end();
+      finish(timedOut ? failure('timeout') : toResult(role, { code, signal, out, stdout: events.rest, stderr }));
+    });
   });
   return { pid: child.pid, done };
 }
 
-/** Starts one headless worker. `done` never rejects: every failure is a `{kind: 'error'}` result. */
+/** Starts one headless worker; `onEvent` gets each event of the CLI's stream. `done` never rejects: every failure is a `{kind: 'error'}` result. */
 export function startWorker(role, options) {
   try {
     return launch(role, options);

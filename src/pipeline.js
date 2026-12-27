@@ -8,6 +8,7 @@ import {
   changedTracked, checkoutState, createWorktree, discardUncommitted, fastForward, hasNewCommits, headOf, mergeBaseIn,
   onTaskBranch, removeWorktree, writeDiff,
 } from './git.js';
+import { startRun } from './runs.js';
 import { addDiscovered, block, fail, getTask, move, record, requeue, update } from './tasks.js';
 import { startWorker } from './worker.js';
 
@@ -88,7 +89,9 @@ function failed({ db, id, limits }, detail, logPath) {
 
 /** Runs a worker; returns its result, or null when it timed out and the task was blocked. */
 async function runWorker({ db, id, cwd, projectDir }, role, options) {
-  const result = await startWorker(role, { task: { id }, cwd, projectDir, ...options }).done;
+  const run = startRun(db, id, role);
+  const result = await startWorker(role, { task: { id }, cwd, projectDir, onEvent: run.onEvent, ...options }).done;
+  run.end(result.kind === 'error' ? result.message : result.kind);
   if (result.kind !== 'error') return result;
   if (result.message !== 'timeout') throw new Error(result.message);
   block(db, id, 'worker timed out');

@@ -6,6 +6,7 @@ import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { startBoard } from '../src/board.js';
 import { openDb } from '../src/db.js';
+import { overview } from '../src/progress.js';
 import { block, drop, status, update } from '../src/tasks.js';
 import { R, T, ggwp, importFile, ready, tmpProject, writeAgents } from './helpers.js';
 
@@ -54,8 +55,9 @@ test('status api returns coverage, workers and dropped count', async () => {
   assert.equal(body.coverage.total, 2);
   assert.deepEqual(body.workers, { running: 1, limit: 5 });
   assert.equal(body.dropped, 1);
-  const { workers, dropped, ...rest } = body;
-  assert.deepEqual(rest, status(db));
+  // Time spent moves on between the two reads.
+  const still = (o) => JSON.parse(JSON.stringify(o, (k, v) => (k === 'spent_ms' ? 0 : v)));
+  assert.deepEqual(still(body), still(overview(db, { parallel: 5 })));
 });
 
 test('no worker is running when the scheduler is dead', async () => {

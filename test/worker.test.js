@@ -48,7 +48,7 @@ test('developer args are clean-run and deny push', () => {
   const a = argsFor('developer');
   assert.deepEqual(a.slice(0, 2), ['-p', 'p']);
   assert.deepEqual(a.filter((x) => x.startsWith('-')), [
-    '-p', '--model', '--output-format', '--json-schema', '--setting-sources', '--strict-mcp-config',
+    '-p', '--model', '--output-format', '--verbose', '--json-schema', '--setting-sources', '--strict-mcp-config',
     '--permission-mode', '--permission-prompts', '--append-system-prompt', '--tools', '--allowedTools',
     '--disallowedTools',
   ]);
@@ -121,7 +121,7 @@ test('the worker gets its model, role prompt, directory and env', async () => {
 const { GGWP_WORKER, GGWP_ROLE, GGWP_TASK, GGWP_PROJECT_DIR, PATH } = process.env;
 require('node:fs').writeFileSync('seen.json', JSON.stringify(
   { args: process.argv.slice(2), env: [GGWP_WORKER, GGWP_ROLE, GGWP_TASK], projectDir: GGWP_PROJECT_DIR, path: PATH, pid: process.pid }));
-console.log(JSON.stringify({ is_error: false, structured_output: ${JSON.stringify(REPORT)} }));
+console.log(JSON.stringify({ type: 'result', is_error: false, structured_output: ${JSON.stringify(REPORT)} }));
 `);
   const { pid, done } = start(dir, 'test-writer', cwd);
   assert.equal((await done).kind, 'report');
@@ -150,7 +150,7 @@ test('startWorker passes addDirs to the worker', async () => {
   const dir = tmpProject();
   fakeBin(dir, `#!/usr/bin/env node
 require('node:fs').writeFileSync('seen.json', JSON.stringify(process.argv.slice(2)));
-console.log(JSON.stringify({ is_error: false, structured_output: { findings: [] } }));
+console.log(JSON.stringify({ type: 'result', is_error: false, structured_output: { findings: [] } }));
 `);
   await startWorker('reviewer', { task, cwd: dir, projectDir: dir, prompt: 'p', addDirs: ['/d'] }).done;
   assert.equal(value(JSON.parse(readFileSync(join(dir, 'seen.json'), 'utf8')), '--add-dir'), '/d');
@@ -175,7 +175,7 @@ test('stubbed reviewer returns its findings', async () => {
 
 test('is_error, bad json and non-zero exit all become kind error', async () => {
   const dir = stubbed([
-    { raw: JSON.stringify({ is_error: true, result: `usage limit reached ${'z'.repeat(500)}` }) },
+    { raw: JSON.stringify({ type: 'result', is_error: true, result: `usage limit reached ${'z'.repeat(500)}` }) },
     { raw: 'not json' },
     { result: REPORT, exit: 7 },
     { is_error: true, result: REPORT },

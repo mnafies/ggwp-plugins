@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/reference/schemas/orca-plugin.schema.json",
+  "manifestVersion": 2,
+  "id": "ggwp-board",
+  "name": "ggwp",
+  "version": "0.2.0",
+  "description": "Live progress of ggwp in the sidebar: tasks, workers, time left, tokens and what needs you.",
+  "engines": { "orca": ">=1.4.248" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "orca/worker.js",
+  "contributes": {
+    "panels": [{ "id": "board", "title": "ggwp", "icon": "gauge", "entry": "orca/panel.tsx", "ui": "components" }],
+    "statusBarItems": [{ "id": "progress", "text": "ggwp", "icon": "gauge", "tooltip": "ggwp" }],
+    "events": [{ "on": "workspace.changed" }]
+  },
+  "capabilities": [{ "kind": "workspace:read" }, { "kind": "notifications:show" }]
+}

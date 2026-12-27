@@ -62,8 +62,11 @@ async function main(planPath) {
     writeFileSync('background.pid', String(child.pid));
     child.unref();
   }
+  for (const event of entry.events ?? []) process.stdout.write(`${JSON.stringify(event)}\n`);
   if (entry.sleep_ms) await sleep(entry.sleep_ms);
-  process.stdout.write(entry.raw ?? JSON.stringify({ is_error: !!entry.is_error, structured_output: entry.result }));
+  process.stdout.write(entry.raw ?? JSON.stringify({
+    type: 'result', is_error: !!entry.is_error, structured_output: entry.result, ...entry.totals,
+  }));
   process.exitCode = entry.exit ?? 0;
 }
 

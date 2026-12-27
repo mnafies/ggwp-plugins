@@ -16,6 +16,11 @@ CREATE TABLE IF NOT EXISTS task_requirements(task_id TEXT, requirement_id TEXT, 
 CREATE TABLE IF NOT EXISTS task_deps(task_id TEXT, depends_on TEXT, PRIMARY KEY(task_id, depends_on));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, task_id TEXT, at TEXT NOT NULL,
   kind TEXT NOT NULL, detail TEXT, log_path TEXT);
+CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, role TEXT NOT NULL, model TEXT,
+  started_at TEXT NOT NULL, ended_at TEXT, outcome TEXT, activity TEXT, tools TEXT NOT NULL DEFAULT '{}',
+  skills TEXT NOT NULL DEFAULT '{}', mcp TEXT NOT NULL DEFAULT '{}', input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL, turns INTEGER);
 CREATE TABLE IF NOT EXISTS docs(path TEXT PRIMARY KEY, approved_at TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 `;

@@ -22,7 +22,7 @@ const report = (extra) => ({
 const work = (files, { result, ...extra } = {}) => ({ files, commit: true, result: report(result), ...extra });
 const idle = (result) => ({ result: report(result) });
 const reviewed = (...findings) => ({ result: { findings } });
-const CRASH = { is_error: true, raw: JSON.stringify({ is_error: true, result: 'usage limit reached' }) };
+const CRASH = { is_error: true, raw: JSON.stringify({ type: 'result', is_error: true, result: 'usage limit reached' }) };
 
 const play = (dir, plan) => Object.assign(process.env, stubPlan(dir, plan));
 
@@ -223,7 +223,7 @@ test('checkout dirtied mid-run defers the merge, and the next run completes it',
   rmSync(stray);
   const r = ggwp(dir, 'run');
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^idle\ncoverage: 1\/1 with task, 1\/1 proven \(complete\)\n[\s\S]*done: 1\n[\s\S]*needs you: nothing/);
+  assert.match(r.stdout, /^idle\nprogress: 100% \(1\/1 tasks done\)\nusage: 2 worker runs, .*\ncoverage: 1\/1 with task, 1\/1 proven \(complete\)\n[\s\S]*done: 1\n[\s\S]*needs you: nothing/);
   assert.deepEqual([task(db).status, task(db).needs_you], ['done', null]);
   assert.equal(show(dir, 'src/a/a.js'), 'a');
   // Nothing moved, so the first pass still stands; no worker ran again either.
@@ -377,7 +377,7 @@ test('worker error pauses the scheduler without counting an attempt', async () =
   play(dir, { 'developer:T-03': [{ raw: 'not json' }] });
   const r = ggwp(dir, 'run');
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^paused: unreadable output: not json\ncoverage:/);
+  assert.match(r.stdout, /^paused: unreadable output: not json\nprogress: 33% .*\n(.*\n)*coverage:/);
   assert.equal(calls(dir, 'developer:T-01').length, 0); // waits for the owner
 });
 
@@ -643,4 +643,24 @@ test('no push happens', async () => {
   } finally {
     rmSync(remote, { recursive: true });
   }
+});
+
+test('every worker run is recorded with its stream, and the last run is closed', async () => {
+  const usage = { input_tokens: 1, output_tokens: 7 };
+  const events = [
+    { type: 'system', subtype: 'init', model: 'stub-model' },
+    { type: 'assistant', message: { id: 'm', usage, content: [{ type: 'tool_use', name: 'Edit', input: { file_path: 'a.txt' } }] } },
+  ];
+  const { dir, db } = project({
+    'developer:T-01': [work({ 'a.txt': 'a' }, { events, sleep_ms: 1500, totals: { total_cost_usd: 0.25, num_turns: 3 } })],
+    'reviewer:T-01': [reviewed()],
+  });
+  const run = runScheduler(dir);
+  const runs = () => db.prepare('SELECT * FROM runs ORDER BY id').all().map((r) => ({ ...r }));
+  await until(() => runs()[0]?.activity === 'Edit a.txt'); // seen while the worker still runs
+  assert.equal(runs()[0].ended_at, null);
+  await run;
+  assert.deepEqual(runs().map((r) => [r.role, r.model, r.outcome, r.cost_usd, r.output_tokens]),
+    [['developer', 'stub-model', 'report', 0.25, 7], ['reviewer', null, 'review', null, 0]]);
+  assert.ok(runs().every((r) => r.ended_at));
 });

@@ -1,5 +1,5 @@
 {
   "name": "ggwp",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Turns an approved design doc into tracked tasks, runs Claude workers in parallel git worktrees, and marks a task done only after the project checks pass."
 }

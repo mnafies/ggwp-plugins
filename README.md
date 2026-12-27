@@ -45,6 +45,21 @@ Inside a session: `/plugin install ggwp --marketplace mnafies/ggwp-plugins`. Upd
 
 `ggwp board` serves a read-only page on `http://127.0.0.1:4477`.
 
+### Panel in Orca
+
+This repository is also an [Orca](https://github.com/stablyai/orca) plugin. In Orca: Settings → Plugins → Add plugin,
+then this folder or its Git URL, and approve it. The `ggwp` tab in the right sidebar follows the focused workspace and
+shows progress, time left, what needs you, each worker's current action, the board, tokens, cost at API prices, tools,
+skills, MCP servers and the subscription quota. The status bar shows the percentage, and a notification tells you when
+something new needs you.
+
+- Progress weighs each task by its stage: in progress 30%, checks 70%, review 85%, done 100%.
+- Time left is the usual working time of finished tasks, spread over the parallel slots and never shorter than the
+  longest dependency chain. It leaves out time spent waiting for you, and appears after the first task is done.
+- Usage covers workers started by ggwp 0.2.0 or later, not your own Claude sessions. Output tokens and cost are added when a
+  worker ends.
+- The panel runs its own code with your user rights (it reads the state database), which is why Orca asks for approval.
+
 ## Where state lives
 
 Everything is in the project's `.ggwp/` directory.

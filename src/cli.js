@@ -6,9 +6,10 @@ import { startBoard } from './board.js';
 import { ConfigError, loadAgents, loadProject } from './config.js';
 import { openDb } from './db.js';
 import { logTail, runChecks } from './gate.js';
+import { overview } from './progress.js';
 import { AlreadyRunning, runScheduler } from './scheduler.js';
 import {
-  TaskError, addFix, approveDoc, approveRisk, drop, importPlan, keep, record, redirect, status, waive,
+  TaskError, addFix, approveDoc, approveRisk, drop, importPlan, keep, record, redirect, waive,
 } from './tasks.js';
 
 class UsageError extends Error {}
@@ -30,8 +31,18 @@ function readPlan(path) {
   }
 }
 
-function summary({ columns, coverage, needs_you, complete }) {
+function monitor(dir) {
+  // Setup writes agents.json after init, and status must work before that.
+  const { limits } = existsSync(join(dir, '.ggwp/agents.json')) ? loadAgents(dir) : { limits: { parallel: 1 } };
+  return withDb(dir, (db) => overview(db, limits));
+}
+
+function summary({ columns, coverage, needs_you, complete, progress, usage }) {
+  const { percent, done, total, eta_ms } = progress;
+  const left = eta_ms ? `, about ${Math.ceil(eta_ms / 60_000)} min of work left` : '';
   return [
+    `progress: ${percent}% (${done}/${total} tasks done${left})`,
+    `usage: ${usage.runs} worker runs, ${usage.output_tokens} output tokens, $${usage.cost_usd.toFixed(2)} at API prices`,
     `coverage: ${coverage.with_task}/${coverage.total} with task, ${coverage.proven}/${coverage.total} proven${complete ? ' (complete)' : ''}`,
     ...Object.entries(columns).map(([name, tasks]) => `${name}: ${tasks.length}`),
     needs_you.length ? 'needs you:' : 'needs you: nothing',
@@ -136,7 +147,7 @@ const commands = {
     async run(dir) {
       const { stopped, reason } = await runScheduler(dir);
       console.log(reason ? `${stopped}: ${reason.replace(/\s+/g, ' ')}` : stopped);
-      console.log(summary(withDb(dir, status)));
+      console.log(summary(monitor(dir)));
     },
   },
   board: {
@@ -159,7 +170,7 @@ const commands = {
   status: {
     options: { json: { type: 'boolean' } },
     run(dir, _, { json }) {
-      const result = withDb(dir, status);
+      const result = monitor(dir);
       console.log(json ? JSON.stringify(result) : summary(result));
     },
   },

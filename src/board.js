@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { loadAgents } from './config.js';
 import { openDb } from './db.js';
-import { schedulerPid, status } from './tasks.js';
+import { overview } from './progress.js';
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'";
 
@@ -67,8 +67,10 @@ function card(task) {
   return node;
 }
 
-function render({ columns, coverage, needs_you, workers, dropped }) {
-  byId('summary').textContent = 'Requirements with a task: ' + coverage.with_task + '/' + coverage.total
+function render({ columns, coverage, needs_you, workers, dropped, progress, usage }) {
+  byId('summary').textContent = progress.percent + '% · ' + progress.done + '/' + progress.total + ' tasks done'
+    + (progress.eta_ms ? ' · about ' + Math.ceil(progress.eta_ms / 60000) + ' min of work left' : '')
+    + ' · $' + usage.cost_usd.toFixed(2) + ' at API prices · Requirements with a task: ' + coverage.with_task + '/' + coverage.total
     + ' · Proven: ' + coverage.proven + '/' + coverage.total
     + ' · Workers running: ' + workers.running + '/' + workers.limit
     + ' · Dropped: ' + dropped;
@@ -124,14 +126,7 @@ export function startBoard(projectDir, port = 4477) {
     }
     if (req.method !== 'GET' || req.url !== '/api/status') return send(res, 404, 'text/plain', 'not found');
     try {
-      const result = status(db);
-      const running = schedulerPid(db) === null
-        ? 0 : db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE pid IS NOT NULL').get().n;
-      return send(res, 200, 'application/json', JSON.stringify({
-        ...result,
-        workers: { running, limit: loadAgents(projectDir).limits.parallel },
-        dropped: result.columns.dropped.length,
-      }));
+      return send(res, 200, 'application/json', JSON.stringify(overview(db, loadAgents(projectDir).limits)));
     } catch (err) {
       return send(res, 500, 'text/plain', err.message);
     }

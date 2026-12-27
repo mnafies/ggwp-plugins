@@ -4,6 +4,7 @@ import { openDb, tx } from './db.js';
 import { checkoutState } from './git.js';
 import { runTask } from './pipeline.js';
 import { isAlive } from './procs.js';
+import { endOrphans } from './runs.js';
 import { TaskError, block, promote, schedulerPid, update } from './tasks.js';
 
 export class AlreadyRunning extends Error {}
@@ -29,6 +30,7 @@ const BY_ID = 'ORDER BY CAST(SUBSTR(id, 3) AS INTEGER)';
 
 /** Blocks tasks whose scheduler died; returns the waiting tasks that can now go on. */
 function recover(db) {
+  endOrphans(db);
   for (const { id, pid } of db.prepare(`SELECT id, pid FROM tasks WHERE status IN ('in_progress', 'testing')
     OR (status = 'review' AND needs_you IS NULL) ${BY_ID}`).all()) {
     // This scheduler owns nothing yet, so its own pid is a reused one.
