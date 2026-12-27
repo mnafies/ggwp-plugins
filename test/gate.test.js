@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  attributionHits, changedFiles, globMatch, runChecks, touchesProtected, touchesRisk,
+  attributionHits, changedFiles, globMatch, killRunningChecks, runChecks, touchesProtected, touchesRisk,
 } from '../src/gate.js';
 import { ggwp, git, ready, tmpProject, writeAgents } from './helpers.js';
 
@@ -93,6 +94,66 @@ test('gate kills a command and its children after the timeout', async () => {
 test('gate reports a command that cannot be spawned as infrastructure failure', async () => {
   const p = tmpProject();
   const r = await runChecks(p, join(p, 'does-not-exist'), 'T-01');
+  assert.deepEqual([r.ok, r.failed, r.infra], [false, 'infrastructure: test', true]);
+});
+
+async function until(condition, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!condition()) {
+    assert.ok(Date.now() < end, 'condition not met in time');
+    await sleep(20);
+  }
+}
+
+function alive(pid) {
+  try {
+    return process.kill(pid, 0);
+  } catch (err) {
+    if (err.code !== 'ESRCH') throw err;
+    return false;
+  }
+}
+
+test('an interrupted gate kills its commands and still dies by the signal', async (t) => {
+  const p = tmpProject();
+  setCommands(p, { test: "sh -c 'echo $$ > child.pid; sleep 30'" });
+  const script = join(p, 'run-checks.mjs');
+  writeFileSync(script, `import { runChecks } from '${new URL('../src/gate.js', import.meta.url)}';
+await runChecks(process.argv[2], process.argv[2], 'T-01');
+`);
+  const runner = spawn(process.execPath, [script, p], { stdio: 'inherit' });
+  const exited = new Promise((resolve) => runner.on('exit', (code, signal) => resolve(signal)));
+  let pid;
+  t.after(() => {
+    runner.kill('SIGKILL');
+    if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
+  });
+  const pidFile = join(p, 'child.pid');
+  await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'));
+  pid = Number(readFileSync(pidFile, 'utf8'));
+
+  runner.kill('SIGTERM');
+  assert.equal(await exited, 'SIGTERM');
+  await until(() => !alive(pid), 2000);
+});
+
+test('killRunningChecks ends a running check', async () => {
+  const p = tmpProject();
+  setCommands(p, { test: 'touch started; sleep 30' });
+  const checks = runChecks(p, p, 'T-01');
+  await until(() => existsSync(join(p, 'started')));
+  const killed = Date.now();
+  killRunningChecks();
+  const r = await checks;
+  assert.ok(Date.now() - killed < 2000);
+  assert.deepEqual([r.ok, r.failed, r.infra], [false, 'test', false]);
+});
+
+test('gate reports a synchronous spawn error as infrastructure failure', async () => {
+  const p = tmpProject();
+  // An argument this long makes spawn itself throw E2BIG.
+  setCommands(p, { test: `true ${'x'.repeat(2 ** 21)}` });
+  const r = await runChecks(p, p, 'T-01');
   assert.deepEqual([r.ok, r.failed, r.infra], [false, 'infrastructure: test', true]);
 });
 

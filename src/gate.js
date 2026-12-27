@@ -39,23 +39,55 @@ export async function runChecks(projectDir, cwd, label) {
   }
 }
 
+// Live child process-group ids. Detached groups do not get the terminal's or the parent's signals.
+const running = new Set();
+let forwarding = false;
+
+function killGroup(pid) {
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch (err) {
+    if (err.code !== 'ESRCH') throw err; // the group is already gone
+  }
+}
+
+export function killRunningChecks() {
+  for (const pid of running) killGroup(pid);
+  running.clear();
+}
+
+function forwardSignals() {
+  if (forwarding) return;
+  forwarding = true;
+  const onSignal = (signal) => {
+    killRunningChecks();
+    process.kill(process.pid, signal); // `once` already removed us, so this takes the default action
+  };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, onSignal);
+}
+
 /** Resolves to {} on exit 0, else {reason} plus a kind for anything but a plain failure. */
 function runCommand(command, cwd, log, timeout) {
   return new Promise((resolve) => {
-    // detached: the shell leads its own process group, so a timeout can kill its children too.
-    const child = spawn('sh', ['-c', command], { cwd, stdio: ['ignore', log, log], detached: true });
+    forwardSignals(); // before the spawn, so no child ever runs unguarded
+    let child;
+    try {
+      // detached: the shell leads its own process group, so a timeout can kill its children too.
+      child = spawn('sh', ['-c', command], { cwd, stdio: ['ignore', log, log], detached: true });
+    } catch (err) {
+      resolve({ kind: 'infrastructure', reason: err.message });
+      return;
+    }
+    if (child.pid) running.add(child.pid); // no pid: the spawn failed and 'error' follows
     let timedOut = false;
     // Node fires a delay above 2^31-1 ms immediately.
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch (err) {
-        if (err.code !== 'ESRCH') throw err; // the group is already gone
-      }
+      killGroup(child.pid);
     }, Math.min(timeout, 2 ** 31 - 1));
     const done = (result) => {
       clearTimeout(timer);
+      running.delete(child.pid);
       resolve(result);
     };
     child.on('error', (err) => done({ kind: 'infrastructure', reason: err.message }));
