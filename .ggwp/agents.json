@@ -1,0 +1,8 @@
+{
+  "analyst": { "agent": "claude", "model": "opus" },
+  "developer": { "agent": "claude", "model": "opus" },
+  "test-writer": { "agent": "claude", "model": "sonnet" },
+  "reviewer": { "agent": "claude", "model": "opus" },
+  "limits": { "parallel": 5, "retries": 5, "timeout_minutes": 30 },
+  "risk_paths": []
+}
