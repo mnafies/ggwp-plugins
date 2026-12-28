@@ -1,5 +1,14 @@
-// Live child process-group ids. Detached groups do not get the terminal's or the parent's signals.
-const running = new Set();
+import { closeJob, killJob, openJob } from './jobs.js';
+
+const WINDOWS = process.platform === 'win32';
+
+// Live children: process-group id, and on Windows the job that stands in for the group.
+// Detached groups do not get the terminal's or the parent's signals.
+const running = new Map();
+
+/** Spawn options for a child that can be killed with everything it starts. */
+// Windows: a hidden console of its own keeps Ctrl+C away; a detached child would open a window for each command.
+export const GROUP = WINDOWS ? { windowsHide: true } : { detached: true };
 let forwarding = false;
 
 export function isAlive(pid) {
@@ -12,6 +21,11 @@ export function isAlive(pid) {
 }
 
 export function killGroup(pid) {
+  if (WINDOWS) {
+    // An untracked pid may already belong to another program.
+    if (running.has(pid)) killJob(running.get(pid), pid);
+    return;
+  }
   try {
     process.kill(-pid, 'SIGKILL');
   } catch (err) {
@@ -21,8 +35,10 @@ export function killGroup(pid) {
 }
 
 export function killAll() {
-  for (const pid of running) killGroup(pid);
-  running.clear();
+  for (const pid of running.keys()) {
+    killGroup(pid);
+    untrack(pid);
+  }
 }
 
 function forwardSignals() {
@@ -35,11 +51,14 @@ function forwardSignals() {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, onSignal);
 }
 
-/** Call right after a detached spawn. No pid means the spawn failed: nothing to track. */
+/** Call right after a spawn with GROUP. No pid means the spawn failed: nothing to track. */
 export function track(pid) {
   if (!pid) return;
   forwardSignals();
-  running.add(pid);
+  running.set(pid, WINDOWS ? openJob(pid) : null);
 }
 
-export const untrack = (pid) => running.delete(pid);
+export function untrack(pid) {
+  closeJob(running.get(pid));
+  running.delete(pid);
+}

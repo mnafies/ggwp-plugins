@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { delimiter, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadAgents, loadProject } from './config.js';
-import { killGroup, track, untrack } from './procs.js';
+import { GROUP, killGroup, track, untrack } from './procs.js';
 
 const BIN_DIR = fileURLToPath(new URL('../bin', import.meta.url));
 
@@ -128,8 +128,11 @@ function launch(role, { task, cwd, projectDir, prompt, addDirs, onEvent }) {
   const args = workerArgs(role, {
     model: agents[role].model, prompt, systemPrompt: rolePrompt(role), project: loadProject(projectDir), addDirs,
   });
-  // detached: the worker leads its own process group, so a timeout can kill its children too.
-  const child = spawn(process.env.GGWP_CLAUDE_BIN || 'claude', args, {
+  const bin = process.env.GGWP_CLAUDE_BIN || 'claude';
+  // Windows cannot start a script by its shebang line.
+  const [file, ...script] = bin.endsWith('.js') ? [process.execPath, bin] : [bin];
+  // GROUP: the worker leads its own process group, so a timeout can kill its children too.
+  const child = spawn(file, [...script, ...args], {
     cwd,
     env: {
       ...process.env,
@@ -140,7 +143,7 @@ function launch(role, { task, cwd, projectDir, prompt, addDirs, onEvent }) {
       PATH: [BIN_DIR, process.env.PATH].filter(Boolean).join(delimiter),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true,
+    ...GROUP,
   });
   track(child.pid);
 

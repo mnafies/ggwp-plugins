@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { tx } from './db.js';
 import { isAlive } from './procs.js';
 
@@ -19,7 +19,7 @@ const isFile = (path) => statSync(path, { throwIfNoEntry: false })?.isFile() ?? 
 /** One spelling per doc: relative to the project, symlinks and letter case resolved. */
 function docPath(dir, path) {
   const full = resolve(dir, path);
-  return relative(realpathSync.native(dir), isFile(full) ? realpathSync.native(full) : full);
+  return relative(realpathSync.native(dir), isFile(full) ? realpathSync.native(full) : full).replaceAll(sep, '/');
 }
 
 function readDoc(dir, path) {

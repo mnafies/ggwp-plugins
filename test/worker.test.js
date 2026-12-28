@@ -38,7 +38,7 @@ function stubbed(entries, role = 'developer') {
 /** A custom worker binary, for what the stub cannot observe. */
 function fakeBin(dir, source) {
   mkdirSync(join(dir, '.ggwp/tmp'), { recursive: true });
-  const path = join(dir, '.ggwp/tmp/fake-claude');
+  const path = join(dir, '.ggwp/tmp/fake-claude.js');
   writeFileSync(path, source);
   chmodSync(path, 0o755);
   process.env.GGWP_CLAUDE_BIN = path;
@@ -245,10 +245,9 @@ test('timeout kills the worker', async () => {
   assert.ok(!alive(pid));
 });
 
-const PARENT_OF_SLEEP = `#!/bin/sh
-sleep 30 &
-echo $! > child.pid
-wait
+const PARENT_OF_SLEEP = `#!/usr/bin/env node
+const child = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)']);
+require('node:fs').writeFileSync('child.pid', child.pid + '\\n');
 `;
 
 test('killing a group that only holds an unreaped process does not throw', () => {
@@ -271,7 +270,7 @@ test('timeout and killAll end the worker with its children', async (t) => {
     if (stop === 'killAll') killAll();
     const r = await done;
     assert.equal(r.kind, 'error');
-    assert.match(r.message, stop === 'timeout' ? /^timeout$/ : /SIGKILL/);
+    assert.match(r.message, stop === 'timeout' ? /^timeout$/ : process.platform === 'win32' ? /exit 1/ : /SIGKILL/);
     await until(() => !alive(child), 2000);
   }
 });

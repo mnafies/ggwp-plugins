@@ -1,0 +1,2 @@
+# CRLF breaks the shebang of bin/ggwp and the frontmatter of agents/*.md on Windows.
+* text=auto eol=lf

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AlreadyRunning, overlaps, runScheduler } from '../src/scheduler.js';
@@ -407,9 +407,14 @@ test('checks that cannot start pause the scheduler without counting an attempt',
   const { dir, db } = project({ 'developer:T-01': [work({ 'src/a/a.js': 'a\n' })] });
   const bin = mkdtempSync(join(tmpdir(), 'ggwp-no-sh-'));
   try {
-    symlinkSync(process.execPath, join(bin, 'node'));
-    symlinkSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(), join(bin, 'git'));
-    process.env.PATH = bin;
+    if (process.platform === 'win32') {
+      // Links need extra rights there; this folder of Git for Windows has git but no sh.
+      process.env.PATH = PATH.split(delimiter).find((p) => /[\\/]git[\\/]cmd[\\/]?$/i.test(p));
+    } else {
+      symlinkSync(process.execPath, join(bin, 'node'));
+      symlinkSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(), join(bin, 'git'));
+      process.env.PATH = bin;
+    }
     assert.deepEqual(await runScheduler(dir), { stopped: 'paused', reason: 'infrastructure: test' });
   } finally {
     process.env.PATH = PATH;

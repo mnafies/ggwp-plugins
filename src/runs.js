@@ -7,7 +7,7 @@ const TARGETS = ['file_path', 'path', 'pattern', 'command', 'skill', 'descriptio
 function describe({ name, input }) {
   const target = (TARGETS.map((k) => input?.[k]).find((v) => typeof v === 'string' && v.trim()) ?? '')
     .replace(/^cd ("[^"]*"|\S+) && /, '') // workers often repeat where they already are
-    .replace(/^.*\/\.ggwp\/worktrees\/[^/]+\//, '');
+    .replace(/^.*[\\/]\.ggwp[\\/]worktrees[\\/][^\\/]+[\\/]/, '');
   return `${name} ${target.split('\n', 1)[0]}`.trim().slice(0, 160);
 }
 

@@ -10,6 +10,10 @@ import {
 import { killAll } from '../src/procs.js';
 import { BIN, R, T, ggwp, git, importFile, ready, tmpProject, writeAgents } from './helpers.js';
 
+// In Git Bash $$ and $! are not Windows process ids.
+const writePid = (variable) =>
+  `${process.platform === 'win32' ? `cat /proc/${variable}/winpid` : `echo ${variable}`} > child.pid`;
+
 const setCommands = (dir, commands) =>
   writeFileSync(join(dir, '.ggwp/project.json'), JSON.stringify(commands));
 
@@ -117,7 +121,7 @@ function alive(pid) {
 
 test('an interrupted gate kills its commands and still dies by the signal', async (t) => {
   const p = tmpProject();
-  setCommands(p, { test: "sh -c 'echo $$ > child.pid; sleep 30'" });
+  setCommands(p, { test: `sh -c '${writePid('$$')}; sleep 30'` });
   const script = join(p, 'run-checks.mjs');
   writeFileSync(script, `import { runChecks } from '${new URL('../src/gate.js', import.meta.url)}';
 await runChecks(process.argv[2], process.argv[2], 'T-01');
@@ -140,7 +144,7 @@ await runChecks(process.argv[2], process.argv[2], 'T-01');
 
 test('a background process left by a check is killed when its shell exits', async (t) => {
   const p = tmpProject();
-  setCommands(p, { test: 'sleep 30 & echo $! > child.pid' });
+  setCommands(p, { test: `sleep 30 & ${writePid('$!')}` });
   assert.equal((await runChecks(p, p, 'T-01')).ok, true);
   const pid = Number(readFileSync(join(p, 'child.pid'), 'utf8'));
   t.after(() => alive(pid) && process.kill(pid, 'SIGKILL'));

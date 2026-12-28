@@ -2,7 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadAgents, loadProject } from './config.js';
-import { killGroup, track, untrack } from './procs.js';
+import { GROUP, killGroup, track, untrack } from './procs.js';
 
 const STEPS = ['install', 'build', 'lint', 'test'];
 const ATTRIBUTION = /co-authored-by:.*(claude|anthropic)|generated with \[?claude|🤖/i;
@@ -23,7 +23,8 @@ export async function runChecks(projectDir, cwd, label) {
   const timeout = loadAgents(projectDir).limits.timeout_minutes * 60_000;
 
   // The commands write to the file directly: output stays interleaved and unbounded.
-  const log = openSync(logPath, 'a');
+  // Git Bash cannot write to a file that Windows opened for appending.
+  const log = openSync(logPath, process.platform === 'win32' ? 'w' : 'a');
   try {
     for (const step of STEPS.filter((s) => commands[s].trim())) {
       writeSync(log, `== ${step}: ${commands[step]}\n`);
@@ -48,10 +49,10 @@ function runCommand(command, cwd, log, timeout) {
   return new Promise((resolve) => {
     let child;
     try {
-      // detached: the shell leads its own process group, so a timeout can kill its children too.
+      // GROUP: the shell leads its own process group, so a timeout can kill its children too.
       // GGWP_WORKER: the commands run code written by workers, which must not take owner decisions.
       child = spawn('sh', ['-c', command], {
-        cwd, env: { ...process.env, GGWP_WORKER: '1' }, stdio: ['ignore', log, log], detached: true,
+        cwd, env: { ...process.env, GGWP_WORKER: '1' }, stdio: ['ignore', log, log], ...GROUP,
       });
     } catch (err) {
       resolve({ kind: 'infrastructure', reason: err.message });

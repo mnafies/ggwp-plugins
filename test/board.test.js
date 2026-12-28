@@ -139,7 +139,7 @@ test('a broken config answers 500 and the board keeps serving', async () => {
 });
 
 test('ggwp board prints its url and serves until interrupted', { timeout: 30_000 }, async () => {
-  const child = spawn(BIN, ['board', '--port', '0'], { cwd: dir, env: { ...process.env, GGWP_WORKER: '' } });
+  const child = spawn(process.execPath, [BIN, 'board', '--port', '0'], { cwd: dir, env: { ...process.env, GGWP_WORKER: '' } });
   try {
     const [line] = await once(child.stdout, 'data');
     const printed = String(line).trim();

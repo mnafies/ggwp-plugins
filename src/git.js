@@ -22,9 +22,11 @@ const branchExists = (cwd, branch) =>
 
 function isWorktree(projectDir, dir) {
   if (!existsSync(dir)) return false;
-  // git lists resolved paths.
-  const line = `worktree ${realpathSync(dir)}`;
-  return run(projectDir, ['worktree', 'list', '--porcelain', '-z']).stdout.split('\0').includes(line);
+  // git lists resolved paths, on Windows with forward slashes.
+  const real = (path) => existsSync(path) && realpathSync.native(path);
+  const wanted = real(dir);
+  return run(projectDir, ['worktree', 'list', '--porcelain', '-z']).stdout.split('\0')
+    .some((line) => line.startsWith('worktree ') && real(line.slice(9)) === wanted);
 }
 
 export function createWorktree(projectDir, taskId, base) {

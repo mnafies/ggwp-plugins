@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,10 @@ const AGENTS = {
 export const DOC = 'docs/ggwp/plan.md';
 
 const dirs = [];
+const dbs = [];
 process.on('exit', () => {
+  // Windows does not delete a file that is still open.
+  for (const db of dbs) if (db.isOpen) db.close();
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -32,9 +35,26 @@ export function git(dir, ...args) {
   return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
 }
 
-export function tmpProject({ tests = 'pass' } = {}) {
+function tmpDir() {
   const dir = mkdtempSync(join(tmpdir(), 'ggwp test '));
   dirs.push(dir);
+  return dir;
+}
+
+const templates = new Map();
+
+/** A fresh copy of what `build` makes. Starting git and node is slow on Windows, so that happens once per test file. */
+function copyOf(key, build) {
+  if (!templates.has(key)) templates.set(key, build());
+  const dir = tmpDir();
+  cpSync(templates.get(key), dir, { recursive: true, preserveTimestamps: true });
+  return dir;
+}
+
+export const tmpProject = ({ tests = 'pass' } = {}) => copyOf(`project ${tests}`, () => buildProject(tests));
+
+function buildProject(tests) {
+  const dir = tmpDir();
   git(dir, 'init', '-q', '-b', 'master');
   git(dir, 'config', 'user.name', 'ggwp test');
   git(dir, 'config', 'user.email', 'test@example.invalid');
@@ -68,7 +88,7 @@ export function stubPlan(dir, plan) {
 export function ggwp(dir, ...args) {
   const last = args.at(-1);
   const { env } = typeof last === 'object' ? args.pop() : {};
-  const r = spawnSync(BIN, args, {
+  const r = spawnSync(process.execPath, [BIN, ...args], { // Windows cannot start a script by its shebang line
     cwd: dir,
     encoding: 'utf8',
     env: { ...process.env, GGWP_WORKER: '', ...env },
@@ -89,14 +109,21 @@ export function writeDoc(dir, path, requirements = [R('R-01')]) {
 }
 
 /** Initialised project with an approved doc and a clean checkout. */
-export function ready(options) {
-  const dir = tmpProject(options);
+export function ready({ tests = 'pass' } = {}) {
+  const dir = copyOf(`ready ${tests}`, () => buildReady(tests));
+  const db = openDb(dir);
+  dbs.push(db);
+  return { dir, db, doc: DOC };
+}
+
+function buildReady(tests) {
+  const dir = tmpProject({ tests });
   must(ggwp(dir, 'init'));
   writeDoc(dir, DOC);
   must(ggwp(dir, 'doc', 'approve', DOC));
   git(dir, 'add', '.ggwp', DOC);
   git(dir, 'commit', '-q', '-m', 'ggwp init');
-  return { dir, db: openDb(dir), doc: DOC };
+  return dir;
 }
 
 /** Imports the plan as it is, whatever the doc says. */

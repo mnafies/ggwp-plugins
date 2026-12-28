@@ -9,6 +9,7 @@ Anything stuck, found along the way or risky is listed under "needs you" until t
 - Node >= 26
 - git
 - Claude Code, logged in
+- On Windows: Git for Windows, with `ggwp` run from Git Bash, and `claude` installed as `claude.exe` (not the npm `claude.cmd`)
 
 No npm dependencies and no build step.
 
@@ -98,7 +99,7 @@ Design docs are committed under `docs/ggwp/`.
 5. Workers inherit the parent environment, including any tokens in it.
 6. Deny rules are prefix patterns: another spelling of the same command can pass.
 7. Workers and the reviewer can read files outside the worktree.
-8. If the scheduler is killed with SIGKILL, its workers keep running.
+8. If the scheduler is killed with SIGKILL, its workers keep running. On Windows they end with it.
 
 ## While it runs
 
@@ -121,7 +122,9 @@ A task's worktree is reset to what is committed before checks and merges, so do 
 
 Verified on 2026-12-27 with Claude Code 2.1.355 on macOS: a full run from the terminal CLI with real workers (4 tasks to done, nothing pushed, no attribution); plugin validation; the board in a browser.
 
-NOT verified: the Claude desktop app's Code tab, a plugin loaded inside Orca, more than one real worker running at the same time (covered by stubbed tests only), and the interactive skills `setup`, `initiate`, `idea`, `breakdown`, `decide`, `fix` inside a live session.
+On Windows 11 only the test suite was run (2026-12-28, Node 26.15.1, stubbed workers).
+
+NOT verified: real workers on Windows, live processes in the Orca panel on Windows (they are read with `ps`), the Claude desktop app's Code tab, a plugin loaded inside Orca, more than one real worker running at the same time (covered by stubbed tests only), and the interactive skills `setup`, `initiate`, `idea`, `breakdown`, `decide`, `fix` inside a live session.
 
 ## Development
 
