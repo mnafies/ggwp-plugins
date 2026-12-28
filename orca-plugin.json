@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "ggwp-board",
   "name": "ggwp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Live progress of ggwp in the sidebar: tasks, workers, time left, tokens and what needs you.",
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",
